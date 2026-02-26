@@ -439,7 +439,13 @@ class Basis:
     df = None
     paths = (self.path,) if isinstance(self.path, str) else self.path
     for spath in paths:
-      dir = os.path.join(spath, self.source, 'megapress_123.23_2.0_4096_0.0005')
+      # When self.path already points to the pygamma directory (e.g. .../basis-dist/pygamma),
+      # we must not append self.source again; otherwise we end up with .../pygamma/pygamma/....
+      if os.path.basename(spath) == self.source:
+        base = spath
+      else:
+        base = os.path.join(spath, self.source)
+      dir = os.path.join(base, 'megapress_123.23_2.0_4096_0.0005')
       if not os.path.isdir(dir):
         continue
       for file in os.listdir(dir):
