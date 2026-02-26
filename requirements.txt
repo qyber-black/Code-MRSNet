@@ -1,32 +1,42 @@
 # requirements.txt - MRSNet
 #
 # SPDX-FileCopyrightText: Copyright (C) 2019 Max Chandler, PhD student at Cardiff University
-# SPDX-FileCopyrightText: Copyright (C) 2020-2025 Frank C Langbein <frank@langbein.org>, Cardiff University
+# SPDX-FileCopyrightText: Copyright (C) 2020-2026 Frank C Langbein <frank@langbein.org>, Cardiff University
+# SPDX-FileCopyrightText: Copyright (C) 2022-2024 Zien Ma, PhD student at Cardiff University
 # SPDX-License-Identifier: AGPL-3.0-or-later
-argparse==1.4
+
+# Core CLI / display
 colorama==0.4.6
-graphviz==0.20.3
-joblib==1.4.2
-kaleido==0.2.1
-lmfit==1.3.2
-matplotlib==3.10
+tqdm==4.66.4
+
+# Numerics and scientific stack
 numpy==2.3.3
-optuna==4.5.0
+scipy==1.16.1
+matplotlib==3.10
+seaborn==0.13.2
+pyfftw==0.15.0
+lmfit==1.3.2
+emcee==3.1.6
+
+# ML and optimization
+tensorflow==2.20
+tensorboard==2.20
 scikit-learn==1.7.2
-torch==2.8.0
-#gpy==1.13.2
-#gpyopt==1.2.6
-plotly==5.22.0
+optuna==4.5.0
+pygad==3.3.1
+torch==2.8.0          # required for Optuna GPSampler; remove if you never use it
+
+# IO, datasets, utilities
+joblib==1.4.2
 pydicom==2.4.4
 pydot==3.0.1
-pyfftw==0.15.0
-pygad==3.3.1
-#pygamma>=4.3.4
-scipy==1.16.1
 screeninfo==0.8.1
-seaborn==0.13.2
 sobol_seq==0.2.0
-tensorboard==2.20
-tensorflow==2.20
-tqdm==4.66.4
-urllib3==2.2.2
+
+# Optional / commented extras
+# gpy==1.13.2
+# gpyopt==1.2.6
+# pygamma>=4.3.4
+# graphviz==0.20.3      # only if you use graph visualisation in external tools
+# plotly==5.22.0        # only for external interactive plotting
+# kaleido==0.2.1        # static image export for plotly

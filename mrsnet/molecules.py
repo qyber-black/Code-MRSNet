@@ -16,11 +16,22 @@ NAMES = {
   'Alanine': ['ala'],
   'Aspartate': ['asp'],
   'Creatine': ['Cr', 'cre'],
+  'xCreatine_1': ['xCr1'],
   'Choline-truncated': ['Cho'],
   'DSS': ['DSS'],
   'GABA': ['GABA'],
+  'xGABA1': ['xGABA1'],
+  'xGABA2': ['xGABA2'],
+  'xGABA3': ['xGABA3'],
+  'xGABA4': ['xGABA4'],
+  'xGABA5': ['xGABA5'],
+  'xGABA6': ['xGABA6'],
   'Glutamate': ['Glu'],
+  'xGlutamate_1': ['xGlu1'],
+  'xGlutamate_2': ['xGlu2'],
   'Glutamine': ['Gln'],
+  'xGlutamine_1': ['xGln1'],
+  'xGlutamine_2': ['xGln2'],
   'GlutaX': ['GlX'],
   'Glutathione': ['gsh'],
   'Glycine': ['Gly'],
@@ -28,17 +39,21 @@ NAMES = {
   'Lactate': ['Lac'],
   'Myo-Inositol': ['MyI', 'mi', 'ins'],
   'N-Acetylaspartate': ['NAA'],
+  'xN-Acetylaspartate_1': ['xNAA1'],
   'N-Acetylaspartylglutamic': ['NAAG'],
   'NAAG-truncated-siemens': ['NAAG-SIE'],
   'Phosphocreatine': ['PCr', 'pch'],
   'Scyllo-Inositol': ['scyllo'],
-  'Taurine': ['Tau']
+  'Taurine': ['Tau'],
+  'Formate': ['formate']
 }
 
 # B0 correction metabolites with reference peak location
 # Priority list - first metabolite peak found is used
 B0_CORRECTION = [ ('NAA', -2.01),
-                  ('Cr', -3.015) ]
+                  ('Cr', -3.015),
+                  ('xNAA1', -2.01),
+                  ('xCr1', -3.015)]
 
 WATER_REFERENCE = -4.75           # Temperature dependant, avoid using if at all possible
 GYROMAGNETIC_RATIO = 42.577478518 # 1H (MHz/T) : https://physics.nist.gov/cgi-bin/cuu/Value?gammapbar

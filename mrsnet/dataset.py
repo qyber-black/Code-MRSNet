@@ -14,6 +14,7 @@ generating synthetic data, and exporting for model training.
 
 import math
 import os
+import random
 from itertools import combinations
 
 import joblib
@@ -121,10 +122,13 @@ class Dataset:
 
     Parameters
     ----------
-        basis (Basis): Basis object containing metabolite spectra
+        basis (Basis or MultiBasis): Basis object containing metabolite spectra
         num (int): Number of spectra to generate
         samplers (list): List of sampling strategies ('random', 'dirichlet', 'sobol', etc.)
         verbose (int): Verbosity level
+        linewidth_mode (str, optional): One of None, 'perSpectrum', 'perMetabolite'. When set, linewidth is varied per spectrum or per metabolite using lw_values.
+        basis_pool (dict, optional): When using mixed linewidth, maps (source, manufacturer, omega, pulse_sequence) to dict of linewidth -> basis. Used with linewidth_mode and lw_values.
+        lw_values (list, optional): Linewidth values to sample from when linewidth_mode is set (e.g. [2.0, 4.0, 6.0] for perSpectrum mixing).
 
     Returns
     -------
@@ -164,6 +168,80 @@ class Dataset:
       if sampler == 'random':
         # Random uniform concentrations
         concentrations = np.random.ranf((n, n_metabolites))
+      elif sampler == 'linear_NAA_Cr':
+        def _idx(m):
+          if m not in self.metabolites:
+            raise RuntimeError(f"linear_NAA_Cr requires metabolite {m}; dataset has {self.metabolites}")
+          return self.metabolites.index(m)
+        concentrations = np.zeros((n, n_metabolites))
+        con_NAA = np.ones((n, 1))
+        con_Cr = np.linspace(1 / n, 1, num=n)
+        concentrations[:, _idx('NAA')] = con_NAA[:, 0]
+        concentrations[:, _idx('Cr')] = con_Cr
+      elif sampler == 'linear_NAA_GABA':
+        def _idx(m):
+          if m not in self.metabolites:
+            raise RuntimeError(f"linear_NAA_GABA requires metabolite {m}; dataset has {self.metabolites}")
+          return self.metabolites.index(m)
+        concentrations = np.zeros((n, n_metabolites))
+        con_NAA = np.ones((n, 1))
+        con_GABA = np.linspace(1 / n, 1, num=n)
+        concentrations[:, _idx('NAA')] = con_NAA[:, 0]
+        concentrations[:, _idx('GABA')] = con_GABA
+      elif sampler == 'linear_Cr_GABA':
+        def _idx(m):
+          if m not in self.metabolites:
+            raise RuntimeError(f"linear_Cr_GABA requires metabolite {m}; dataset has {self.metabolites}")
+          return self.metabolites.index(m)
+        concentrations = np.zeros((n, n_metabolites))
+        con_Cr = np.ones((n, 1))
+        con_GABA = np.linspace(1 / n, 1, num=n)
+        concentrations[:, _idx('Cr')] = con_Cr[:, 0]
+        concentrations[:, _idx('GABA')] = con_GABA
+      elif sampler == 'linear_NAA_Cr_GABA':
+        def _idx(m):
+          if m not in self.metabolites:
+            raise RuntimeError(f"linear_NAA_Cr_GABA requires metabolite {m}; dataset has {self.metabolites}")
+          return self.metabolites.index(m)
+        concentrations = np.zeros((n, n_metabolites))
+        con_NAA = np.ones((n, 1))
+        con_Cr = np.linspace(1 / n, 1, num=n)
+        con_GABA = np.linspace(1 / n, 1, num=n)
+        concentrations[:, _idx('NAA')] = con_NAA[:, 0]
+        concentrations[:, _idx('Cr')] = con_Cr
+        concentrations[:, _idx('GABA')] = con_GABA
+      elif sampler == 'linear_NAA_all':
+        def _idx(m):
+          if m not in self.metabolites:
+            raise RuntimeError(f"linear_NAA_all requires metabolite {m}; dataset has {self.metabolites}")
+          return self.metabolites.index(m)
+        concentrations = np.zeros((n, n_metabolites))
+        con_NAA = np.ones((n, 1))
+        con_Cr = np.linspace(1 / n, 1, num=n)
+        con_GABA = np.linspace(1 / n, 1, num=n)
+        con_Gln = np.linspace(1 / n, 1, num=n)
+        con_Glu = np.linspace(1 / n, 1, num=n)
+        concentrations[:, _idx('NAA')] = con_NAA[:, 0]
+        concentrations[:, _idx('Cr')] = con_Cr
+        concentrations[:, _idx('GABA')] = con_GABA
+        concentrations[:, _idx('Gln')] = con_Gln
+        concentrations[:, _idx('Glu')] = con_Glu
+      elif sampler == 'linear_Cr':
+        def _idx(m):
+          if m not in self.metabolites:
+            raise RuntimeError(f"linear_Cr requires metabolite {m}; dataset has {self.metabolites}")
+          return self.metabolites.index(m)
+        concentrations = np.zeros((n, n_metabolites))
+        con_Cr = np.linspace(1 / n, 1, num=n)
+        concentrations[:, _idx('Cr')] = con_Cr
+      elif sampler == 'linear_NAA':
+        def _idx(m):
+          if m not in self.metabolites:
+            raise RuntimeError(f"linear_NAA requires metabolite {m}; dataset has {self.metabolites}")
+          return self.metabolites.index(m)
+        concentrations = np.zeros((n, n_metabolites))
+        con_NAA = np.linspace(1 / n, 1, num=n)
+        concentrations[:, _idx('NAA')] = con_NAA
       elif sampler == 'dirichlet':
         # Dirichlet sampling, equal weight for all metabolites
         concentrations = np.random.default_rng().dirichlet([1] * n_metabolites, n)
@@ -281,7 +359,8 @@ class Dataset:
             b = basis_pool.get(lw_sel[j], None)
             if b is None:
               raise RuntimeError(f"No basis for chosen linewidth {lw_sel[j]}")
-            parts.append(b.spectra[m][acq])
+            spec_or_list = b.spectra[m][acq]
+            parts.append(random.choice(spec_or_list) if isinstance(spec_or_list, list) else spec_or_list)
           spectra[acq] = Spectrum.combs([con[m] for m in self.metabolites], parts, id, acq, allow_mixed_linewidths=True)
         Spectrum.correct_b0_multi(spectra)
         if self.pulse_sequence == "megapress":
@@ -294,35 +373,78 @@ class Dataset:
       self.spectra.append(s)
       self.concentrations.append(c)
 
-  def add_noise(self, noise_p, noise_type, noise_mu, noise_sigma, verbose):
+  def add_noise(self, noise_p, noise_type, noise_mu, noise_sigma, verbose, bases=None, spectra_basis_idx=None):
     """Add noise to all spectra in the dataset.
 
     Parameters
     ----------
         noise_p (float): Probability of adding noise to each spectrum (0-1)
-        noise_type (str): Type of noise to add ('adc_normal' or 'none')
+        noise_type (str): Type of noise to add ('adc_normal', 'gg_random', or 'none')
         noise_mu (float): Maximum noise mean parameter
         noise_sigma (float): Maximum noise standard deviation parameter
         verbose (int): Verbosity level
+        bases (list, optional): List of basis objects for GG noise. Required when noise_type == 'gg_random'.
+        spectra_basis_idx (list, optional): Per-spectrum basis index. Required when noise_type == 'gg_random'.
 
     Raises
     ------
-        RuntimeError: If noise is added twice or unknown noise type
+        RuntimeError: If noise is added twice, unknown noise type, or GG noise without bases/spectra_basis_idx
     """
     # Add noise to all spectra
     if self.noise_added:
       raise RuntimeError("Noise added twice to dataset")
     if noise_p > 0.0 and noise_type != "none":
+      if noise_type == "gg_random" and (bases is None or spectra_basis_idx is None):
+        raise RuntimeError("GG noise requires bases and spectra_basis_idx to be passed from the simulator.")
       if verbose > 0:
         if noise_type == "adc_normal":
           print(f"Adding ADC noise Normal(mu={noise_mu},sigma={noise_sigma}) with probability {noise_p} to time signal")
+        elif noise_type == "gg_random":
+          print(f"Adding generalised Gaussian noise with probability {noise_p} to frequency signal")
         else:
           raise RuntimeError("Unknown noise type "+noise_type)
       self.noise_added = True
       num = len(self.spectra)
-      n_add = np.random.uniform(0.0,1.0,num)
-      n_mu = np.random.uniform(0.0,noise_mu,num)
-      n_sigma = np.random.uniform(0.0,noise_sigma,num)
+      n_add = np.random.uniform(0.0, 1.0, num)
+      if noise_type == "adc_normal":
+        n_mu = np.random.uniform(0.0,noise_mu,num)
+        n_sigma = np.random.uniform(0.0,noise_sigma,num)
+      elif noise_type == "gg_random":
+        if "NAA" not in self.metabolites:
+          raise RuntimeError("GG scaling (scheme A) requires NAA in metabolite list")
+        naa_j = self.metabolites.index("NAA")
+        # Get GG noise parameters for each basis specified:
+        gg_noise = []
+        for b in bases:
+          gg_noise.append(b.get_gg_noise_kde(verbose))
+      else:
+        raise RuntimeError("Unknown noise type "+noise_type)
+      # --- GG scaling: NAA-based A_ref and A_ref_median ---
+      if noise_type == "gg_random":
+        def _basis_entry_peak(entry):
+          if isinstance(entry, list):
+            mx = 0.0
+            for s in entry:
+              f_m, _ = s.get_f()
+              mx = max(mx, float(np.max(np.abs(f_m))))
+            return mx
+          f_m, _ = entry.get_f()
+          return float(np.max(np.abs(f_m)))
+        basis_peaks = []
+        for b in bases:
+          ra = "edit_off" if (hasattr(b, "acquisitions") and "edit_off" in b.acquisitions) else b.acquisitions[0]
+          pk = []
+          for mname in self.metabolites:
+            pk.append(_basis_entry_peak(b.spectra[mname][ra]))
+          basis_peaks.append(np.clip(np.array(pk, dtype=np.float64), 1e-12, None))
+        A_refs = []
+        for i in range(len(self.spectra)):
+          bidx = spectra_basis_idx[i]
+          pk = basis_peaks[bidx]
+          c_naa = float(self.concentrations[i].get("NAA", 0.0))
+          A_refs.append(c_naa * pk[naa_j])
+        A_ref_median = max(float(np.median(A_refs)), 1e-12) if len(A_refs) > 0 else 1e-12
+
       n_cnt = 0
       for idx in range(num):
         if n_add[idx] <= noise_p:
@@ -332,6 +454,50 @@ class Dataset:
             if a != 'difference':
               if noise_type == "adc_normal":
                 self.spectra[idx][a].add_noise_adc_normal(mu=n_mu[idx], sigma=n_sigma[idx])
+              elif noise_type == "gg_random":
+                bidx = spectra_basis_idx[idx]
+                kdes, paras = gg_noise[bidx]  # (kdes, paras)
+
+                # ---- Original sampling ----
+                kde_shape_re = kdes["Shape"][a]["real"].sample(1)[0, 0]
+                kde_shape_im = kdes["Shape"][a]["imaginary"].sample(1)[0, 0]
+                kde_scale_re = kdes["Scale"][a]["real"].sample(1)[0, 0]
+                kde_scale_im = kdes["Scale"][a]["imaginary"].sample(1)[0, 0]
+                kde_location_re = kdes["Location"][a]["real"].sample(1)[0, 0]
+                kde_location_im = kdes["Location"][a]["imaginary"].sample(1)[0, 0]
+
+                # Shape is log-domain in basis._get_gg_noise_kde_fida_log -> exp back
+                kde_shape_re = float(np.exp(kde_shape_re))
+                kde_shape_im = float(np.exp(kde_shape_im))
+
+                pk = basis_peaks[bidx]
+                c_naa = float(self.concentrations[idx].get("NAA", 0.0))
+                A_ref = c_naa * pk[naa_j]
+                # Valve gain (this is the GG equivalent of adc_normal sigma)
+                g_spec = float(noise_sigma) * max(A_ref, 0.0) / A_ref_median
+
+                kde_scale_re *= g_spec
+                kde_scale_im *= g_spec
+                kde_location_re *= g_spec
+                kde_location_im *= g_spec
+
+                self.spectra[idx][a].add_noise_gg_random(
+                  kde_shape_re, kde_shape_im,
+                  kde_scale_re, kde_scale_im,
+                  kde_location_re, kde_location_im
+                ,1)
+                # ---- Original add noise ----
+                # kde_shape_re = np.exp(gg_noise[spectra_basis_idx[idx]][0]["Shape"][a]["real"].sample(1)[0,0])
+                # kde_shape_im = np.exp(gg_noise[spectra_basis_idx[idx]][0]["Shape"][a]["imaginary"].sample(1)[0,0])
+                # kde_scale_re = gg_noise[spectra_basis_idx[idx]][0]["Scale"][a]["real"].sample(1)[0,0]
+                # kde_scale_im = gg_noise[spectra_basis_idx[idx]][0]["Scale"][a]["imaginary"].sample(1)[0,0]
+                # kde_location_re = gg_noise[spectra_basis_idx[idx]][0]["Location"][a]["real"].sample(1)[0,0]
+                # kde_location_im = gg_noise[spectra_basis_idx[idx]][0]["Location"][a]["imaginary"].sample(1)[0,0]
+                # # Add GG noise
+                # self.spectra[idx][a].add_noise_gg_random(kde_shape_re, kde_shape_im,
+                #                                          kde_scale_re, kde_scale_im,
+                #                                          kde_location_re, kde_location_im,
+                #                                          bases[spectra_basis_idx[idx]].global_normalise)
               else:
                 raise RuntimeError("Unknown noise type "+noise_type)
           if 'difference' in self.spectra[idx]:

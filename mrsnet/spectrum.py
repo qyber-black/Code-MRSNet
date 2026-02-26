@@ -817,18 +817,18 @@ class Spectrum:
         """
         # Weighted addition of two spectra
         if s1.pulse_sequence != s2.pulse_sequence:
-            raise RuntimeError("Combing spectra from different pulse sequences")
+            raise RuntimeError("Combining spectra from different pulse sequences")
         if np.abs(s1.omega - s2.omega) >= 1e-8:
-            raise RuntimeError("Combing spectra with different omega")
+            raise RuntimeError("Combining spectra with different omega")
         if s1.source != s2.source:
-            raise RuntimeError("Combing spectra from different sources")
+            raise RuntimeError("Combining spectra from different sources")
         metabolites = s1.metabolites
         for m in s2.metabolites:
             if m not in metabolites:
                 metabolites.append(m)
         metabolites.sort()
         if s1.linewidth != s2.linewidth and np.abs(s1.linewidth - s2.linewidth) >= 1e-8:
-            raise RuntimeError("Combing spectra with different linewidths")
+            raise RuntimeError("Combining spectra with different linewidths")
         s = Spectrum(
             id=id,
             pulse_sequence=s1.pulse_sequence,
@@ -879,9 +879,9 @@ class Spectrum:
         # Weighted sum of spectra
         for n in range(1, len(ss)):
             if ss[0].pulse_sequence != ss[n].pulse_sequence:
-                raise RuntimeError("Combing spectra from different pulse sequences")
+                raise RuntimeError("Combining spectra from different pulse sequences")
             if ss[0].source != ss[n].source:
-                raise RuntimeError("Combing spectra from different sources")
+                raise RuntimeError("Combining spectra from different sources")
         avg_omega = np.mean([s.omega for s in ss])
         if ss[0].linewidth is None:
             avg_linewidth = None
@@ -890,7 +890,7 @@ class Spectrum:
         all_metabolites = []
         for n in range(len(ss)):
             if np.abs(ss[n].omega - avg_omega) >= 1e-8:
-                raise RuntimeError("Combing spectra with different omega")
+                raise RuntimeError("Combining spectra with different omega")
             if not allow_mixed_linewidths:
                 if (
                     (avg_linewidth is None and ss[n].linewidth is not None)
@@ -900,7 +900,7 @@ class Spectrum:
                         and np.abs(ss[n].linewidth - avg_linewidth) >= 1e-8
                     )
                 ):
-                    raise RuntimeError("Combing spectra with different linewidths")
+                    raise RuntimeError("Combining spectra with different linewidths")
             for m in ss[n].metabolites:
                 if m not in all_metabolites:
                     all_metabolites.append(m)
@@ -1002,6 +1002,17 @@ class Spectrum:
             linewidth=lw,
         )
         # Time signal produced by fid-a seems mirrored, so need to take the complex conjugate
+        # Extract and validate time axis once – some distributed FID-A files can have
+        # degenerate time vectors with a single sample, which would cause an IndexError
+        # when computing the sampling interval. In that case we fail fast with a clear
+        # error so callers can decide how to handle the missing/invalid basis entry.
+        t_axis = np.array(fida_data["t"]).ravel()
+        if t_axis.size < 2:
+            raise RuntimeError(
+                f"FID-A file {fida_file} has insufficient time samples in 't' "
+                f"(expected at least 2, got {t_axis.size}). Please regenerate or fix this basis file."
+            )
+
         if su:
             # Read SU-3TSkyra in a somewhat different format from actual fid-a
             # Specifically we've got an explicit center_ppm value from the file
@@ -1018,9 +1029,10 @@ class Spectrum:
             else:
                 scale = 1.0
             # Conjugation due to negative frequencies
+            dt = np.abs(t_axis[0] - t_axis[1])
             s.set_t(
                 np.conjugate(np.array(fida_data["fid"]).flatten()) / scale,
-                1 / (np.abs(fida_data["t"][0][0] - fida_data["t"][0][1])),
+                1 / dt,
                 center_ppm=-fida_data["center_ppm"][0][0],
             )
         else:
@@ -1030,9 +1042,10 @@ class Spectrum:
             #        1/(np.abs(fida_data['t'][0][0] - fida_data['t'][0][1])),
             #        center_ppm = -np.median(fida_data['nu']))
             # Conjugation due to negative frequencies
+            dt = np.abs(t_axis[0] - t_axis[1])
             s.set_f(
                 np.conjugate(np.array(fida_data["fft"]).flatten()),
-                1 / (np.abs(fida_data["t"][0] - fida_data["t"][1])),
+                1 / dt,
                 center_ppm=-np.median(fida_data["nu"]),
             )
         return s

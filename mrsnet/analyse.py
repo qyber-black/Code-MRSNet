@@ -520,6 +520,131 @@ def _analyse_spectra_error(model, pre, inp, out, folder, prefix, id, norm, verbo
 
   return pre, info, error
 
+def _analyse_spectra_difference(inp_s,inp_e,id_s,id_e,datatype,noise,verbose):
+  dpi=200
+  for i in range(3):
+    inp_simul = inp_s[:, i, 0, :]
+    inp_exp = inp_e[:, i, 0, :]
+
+    variance = np.var(inp_simul, axis=1)
+    expected_variance = np.var(inp_exp, axis=1)
+    std = np.std(inp_simul, axis=1)
+    expected_std = np.std(inp_exp, axis=1)
+    mean = np.std(inp_simul, axis=1)
+    expected_mean = np.std(inp_exp, axis=1)
+
+    x = np.linspace(0, variance.shape[0], variance.shape[0])
+    y1 = variance
+
+    fig, ax = plt.subplots()
+    ax.plot(x, y1, label='Simulated Spectra')
+    if i == 0:
+      acquisition="DIFF"
+    elif i == 1:
+      acquisition = "EDIT-OFF"
+    elif i == 2:
+      acquisition = "EDIT-ON"
+    ax.set_title(id_s+": "+'Variance of'+ ' ' + acquisition)
+    ax.set_xlabel('Number of spectra')
+    ax.set_ylabel(datatype[0].capitalize())
+    ax.legend()
+    fig.set_dpi(dpi)
+    if verbose>3:
+      plt.show()
+    save_path = '/home/zien/Desktop/DIFF-ANA'
+    file_name = noise.capitalize() + ' ' + id_s + ": " + 'Variance of' + ' ' + acquisition +"@"+str(dpi) + ".png"
+    plt.savefig(os.path.join(save_path+"/"+file_name))
+
+    x = np.linspace(0, expected_variance.shape[0], expected_variance.shape[0])
+    y2 = expected_variance
+
+    fig, ax = plt.subplots()
+    ax.plot(x, y2, label='Experiment Spectra')
+
+    ax.set_title(id_e+": "+'Variance of' + ' ' + acquisition)
+    ax.set_xlabel('Number of spectra')
+    ax.set_ylabel(datatype[0].capitalize())
+    ax.legend()
+    fig.set_dpi(dpi)
+    if verbose > 3:
+      plt.show()
+    file_name1 = noise.capitalize() +' '+ id_e + ": " + 'Variance of' + ' ' + acquisition + "@" + str(dpi) + ".png"
+    plt.savefig(os.path.join(save_path+"/"+file_name1))
+
+    x = np.linspace(0, std.shape[0], std.shape[0])
+    y1 = std
+
+    fig, ax = plt.subplots()
+    ax.plot(x, y1, label='Simulated Spectra')
+    if i == 0:
+      acquisition = "DIFF"
+    elif i == 1:
+      acquisition = "EDIT-OFF"
+    elif i == 2:
+      acquisition = "EDIT-ON"
+    ax.set_title(id_s + ": " + 'Variance of' + ' ' + acquisition)
+    ax.set_xlabel('Number of spectra')
+    ax.set_ylabel(datatype[0].capitalize())
+    ax.legend()
+    fig.set_dpi(dpi)
+    if verbose > 3:
+      plt.show()
+    save_path = '/home/zien/Desktop/DIFF-ANA'
+    file_name = noise.capitalize() + ' ' + id_s + ": " + 'Std of' + ' ' + acquisition + "@" + str(dpi) + ".png"
+    plt.savefig(os.path.join(save_path + "/" + file_name))
+
+    x = np.linspace(0, expected_std.shape[0], expected_std.shape[0])
+    y2 = expected_std
+
+    fig, ax = plt.subplots()
+    ax.plot(x, y2, label='Experiment Spectra')
+
+    ax.set_title(id_e + ": " + 'Variance of' + ' ' + acquisition)
+    ax.set_xlabel('Number of spectra')
+    ax.set_ylabel(datatype[0].capitalize())
+    ax.legend()
+    fig.set_dpi(dpi)
+    if verbose > 3:
+      plt.show()
+    file_name1 = noise.capitalize() + ' ' + id_e + ": " + 'Std of' + ' ' + acquisition + "@" + str(
+      dpi) + ".png"
+    plt.savefig(os.path.join(save_path + "/" + file_name1))
+
+def _analyse_spectra_ttest(inp_s,inp_e):
+  for i in range(3):
+    inp_simul = inp_s[0, i, 0, :]
+    inp_exp = inp_e[0, i, 0, :]
+    if i == 0:
+      acquisition = "DIFF"
+    elif i == 1:
+      acquisition = "EDIT-OFF"
+    elif i == 2:
+      acquisition = "EDIT-ON"
+    print("For acquisition: ",acquisition)
+
+    from scipy.stats import levene, bartlett
+    bartlett_stat, bartlett_pvalue = bartlett(inp_exp, inp_simul)
+    print("Bartlett's test statistic:", bartlett_stat)
+    print("Bartlett's p-value:", bartlett_pvalue)
+    from scipy.stats import ttest_ind
+    hypothesis_value = 0
+    t_statistic, p_value = ttest_ind(inp_exp, inp_simul)
+    print("t-statistic:", t_statistic)
+    print("p-value:", p_value)
+    variance = np.var(inp_simul)
+    expected_variance = np.var(inp_exp)
+    if variance > expected_variance:
+      print("The spectrum is likely a noise model")
+    else:
+      print("Good")
+    if p_value < 0.05:
+      print("The mean of the spectrum significantly differs from the assumed value, indicating valuable information.")
+    else:
+      print("The mean of the spectrum does not significantly differ from the assumed value, suggesting that it may be attributed to the noise model.")
+
+
+
+
 # Plot difference
 def _plot_predicted_spectra(model, prefix, s, inp, pre, out):
   """Plot predicted spectra comparison.
