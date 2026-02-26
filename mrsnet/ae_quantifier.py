@@ -235,9 +235,16 @@ class AutoencoderQuantifier:
     """
     n_specs = ae_shape[0] # number of spectras: acqusitions x datatype
     n_freqs = ae_shape[1] # number of frequency bins in spectras
-    p = self.model.split("_")
+    model_spec = self.model
+    if model_spec == "caeq":
+      model_spec = "caeq_fc_5_6_tanh_tanh_0.2_384_2_sigmoid_sigmoid_-1.0"
+    p = model_spec.split("_")
     if p[0] == "caeq":
       # Construct actual encoder-quantifier architecture
+      if len(p) < 12:
+        raise RuntimeError(
+          f"caeq model expects full architecture string, e.g. caeq_fc_5_6_tanh_tanh_0.2_384_2_sigmoid_sigmoid_-1.0 (got {self.model!r})"
+        )
       if p[1] == "fc":
         # Convert trained autoencoder to trainable quantifier
         # caeq_fc_[LIN]_[LOUT]_[ACT]_[ACT-LAST]_[DO]_[UNITS]_[LAYERS]_[ACT]_[ACT-LAST]_[DP]
@@ -256,6 +263,19 @@ class AutoencoderQuantifier:
         raise RuntimeError(f"Unknown autoencoder-quantifier architecture: {self.model}")
     else:
       raise RuntimeError(f"Unknown architecture: {self.model}")
+
+  def adaptive_huber_loss(self, y_true, y_pred, base_delta=1.0):
+      noise_level = tf.abs(y_true - y_pred)
+      delta = base_delta / (1 + noise_level)
+      weights = 1.0 / (1.0 + noise_level)
+      error = y_true - y_pred
+      is_small_error = tf.abs(error) <= delta
+
+      squared_loss = 0.5 * tf.square(error)
+      linear_loss = delta * (tf.abs(error) - 0.5 * delta)
+      loss = tf.where(is_small_error, squared_loss, linear_loss)
+
+      return tf.reduce_mean(weights * loss)
 
   def train(self, d_data, v_data, epochs, batch_size, folder, verbose=0,
             image_dpi=[300], screen_dpi=96, train_dataset_name=""):
@@ -378,6 +398,8 @@ class AutoencoderQuantifier:
 
     learning_rate = Cfg.val['base_learning_rate'] * batch_size / 16.0
     loss_huber = keras.losses.Huber(name='huber_loss')
+    use_adaptive_huber = Cfg.val.get('use_adaptive_huber', False)
+    loss_aeq = self.adaptive_huber_loss if use_adaptive_huber else loss_huber
 
     if len(devices) > 1:
       # Multi-GPU training
@@ -423,7 +445,7 @@ class AutoencoderQuantifier:
             'ae': Cfg.val.get('caeq_weight_ae', 1.0),
             'q':  Cfg.val.get('caeq_weight_q', 1.0)
           }
-        self.caeq.compile(loss={'ae': loss_huber, 'q': loss_huber},
+        self.caeq.compile(loss={'ae': loss_aeq, 'q': loss_aeq},
                           optimizer=optimiser,
                           loss_weights=loss_w,
                           metrics={
@@ -470,7 +492,7 @@ class AutoencoderQuantifier:
           'ae': Cfg.val.get('caeq_weight_ae', 1.0),
           'q':  Cfg.val.get('caeq_weight_q', 1.0)
         }
-      self.caeq.compile(loss={'ae': loss_huber, 'q': loss_huber},
+      self.caeq.compile(loss={'ae': loss_aeq, 'q': loss_aeq},
                         optimizer=optimiser,
                         loss_weights=loss_w,
                         metrics={
@@ -735,15 +757,39 @@ class AutoencoderQuantifier:
     """
     with open(os.path.join(path, "mrsnet.json")) as f:
         data = json.load(f)
-    model = AutoencoderQuantifier(data['model'], data['metabolites'], data['pulse_sequence'], data['acquisitions'],
-                        data['datatype'], data['norm'])
-    model.output = data['output']
-    model.train_dataset_name = data['train_dataset_name']
-    model.caeq = load_model(os.path.join(path, "model.keras"),
-                            custom_objects={
-                              "FCAutoEncQuant": FCAutoEncQuant
-                            },
-                            safe_mode=False)
+
+    # Construct wrapper object with stored metadata
+    model = AutoencoderQuantifier(
+        data["model"],
+        data["metabolites"],
+        data["pulse_sequence"],
+        data["acquisitions"],
+        data["datatype"],
+        data["norm"],
+    )
+    model.output = data["output"]
+    model.train_dataset_name = data["train_dataset_name"]
+
+    # Prefer incremental GPU memory allocation to reduce the chance of
+    # cudaSetDevice / OOM failures when loading large models. This keeps
+    # GPU enabled but avoids grabbing all memory up front.
+    try:
+        gpus = tf.config.list_physical_devices("GPU")
+        for gpu in gpus:
+            try:
+                tf.config.experimental.set_memory_growth(gpu, True)
+            except Exception:
+                # If memory growth is already set or unsupported, ignore and continue.
+                pass
+    except Exception:
+        # If querying GPUs fails, fall back silently – load_model below will decide.
+        pass
+
+    model.caeq = load_model(
+        os.path.join(path, "model.keras"),
+        custom_objects={"FCAutoEncQuant": FCAutoEncQuant},
+        safe_mode=False,
+    )
     return model
 
   def _save_results(self, folder, prefix, history, d_score, v_score, loss, image_dpi, screen_dpi, verbose):

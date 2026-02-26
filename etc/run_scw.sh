@@ -83,7 +83,7 @@ fi
 if [ "$cmd" == sync ]; then
 
   echo "# Sync'ing code from `pwd`"
-  rsync -a --delete --append-verify --progress --exclude='.git' --exclude='__pycache__' --exclude 'data' --exclude 'mrsnet/simulators' . ${user}@${host}:code-mrsnet
+  rsync -a --delete --append-verify --progress ---exclude='.git' --exclude '.idea' --exclude='__pycache__' --exclude 'data' --exclude 'venv' --exclude 'mrsnet/simulators' . ${user}@${host}:code-mrsnet
   ssh ${user}@${host} 'find code-mrsnet/data/jobs-scw -type d -empty -delete 2>/dev/null 1>&2'
 
   echo "# Sync'ing dataset $DATASET_PATH"

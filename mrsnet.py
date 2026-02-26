@@ -24,6 +24,13 @@ import matplotlib.pyplot as plt
 
 import mrsnet.molecules as molecules
 from mrsnet.cfg import Cfg
+from mrsnet.constants import (
+    SOURCE_DEFAULT,
+    SOURCE_FIDA,
+    SOURCE_FIDA_2D,
+    SOURCE_LCMODEL,
+    SOURCE_PYGAMMA,
+)
 
 
 def main():
@@ -104,10 +111,18 @@ def main():
   p_quantify.set_defaults(func=quantify)
 
   # Benchmark
-  p_benchmark = subparsers.add_parser('benchmark', help='Run benchmark on model.')
+  p_benchmark = subparsers.add_parser('benchmark', help='Run benchmark on model.',
+                                     formatter_class=argparse.ArgumentDefaultsHelpFormatter)
   add_arguments_default(p_benchmark)
   add_arguments_benchmark(p_benchmark)
   p_benchmark.set_defaults(func=benchmark)
+
+  # Gradient (GradCAM-like) visualization for caeq
+  p_gradient = subparsers.add_parser('gradient', help='Input-gradient (GradCAM-like) visualization for caeq models.',
+                                    formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+  add_arguments_default(p_gradient)
+  add_arguments_gradient(p_gradient)
+  p_gradient.set_defaults(func=gradient)
 
   # Sim-to-real benchmark comparison
   p_sim2real = subparsers.add_parser('sim2real', help='Analyse sim-to-real gap across benchmark series.',
@@ -164,7 +179,7 @@ def add_arguments_basis(p):
   # Add basis source arguments
   su_b = Cfg.get_su_bases()
   p.add_argument('--source', type=lambda s : s.lower(),
-                 choices=['lcmodel', 'fid-a', 'fid-a-2d', 'pygamma', *su_b], default=['fid-a-2d'],
+                 choices=[SOURCE_LCMODEL, SOURCE_FIDA, SOURCE_FIDA_2D, SOURCE_PYGAMMA, *su_b], default=[SOURCE_FIDA_2D],
                  nargs='+',
                  help='Data source(s) for the basis spectra (fid-a* requires Matlab).')
   p.add_argument('--manufacturer', type=lambda s : s.lower(),
@@ -199,11 +214,11 @@ def add_arguments_simulate(p):
   """
   # Add dataset simulation arguments
   p.add_argument('-n', '--num', type=int, default=10000, help='Dataset size.')
-  p.add_argument('--sample', nargs='+', choices=['random', 'dirichlet', 'sobol', 'dirichlet-zeros', 'random-zeros', 'sobol-zeros', 'random-one', 'dirichlet-one', 'sobol-one'],
+  p.add_argument('--sample', nargs='+', choices=['linear_NAA_all','linear_Cr','linear_NAA','linear_NAA_Cr_GABA','linear_Cr_GABA','linear_NAA_GABA','linear_NAA_Cr','random', 'dirichlet', 'sobol', 'dirichlet-zeros', 'random-zeros', 'sobol-zeros', 'random-one', 'dirichlet-one', 'sobol-one'],
                  default=['sobol'], help='Concentration sampling method(s).')
   p.add_argument('--noise_p', type=float, default=1.0,
                  help='Probability of ADC noise applied to spectrum. If noise is requested, clean spectra are also saved.')
-  p.add_argument('--noise_type', choices=['none', 'adc_normal'], default="adc_normal",
+  p.add_argument('--noise_type', choices=['none', 'adc_normal', 'gg_random'], default="adc_normal",
                  help='Type of noise to be added.')
   p.add_argument('--noise_sigma', type=float, default=0.03,
                  help='Maximum sigma for simulated ADC noise (uniform distribution).')
@@ -223,7 +238,7 @@ def add_arguments_compare(p):
                  help='List of metabolites to use, as defined in mrsnet.molecules: '+str(molecules.NAMES)+'.')
   su_b = Cfg.get_su_bases()
   p.add_argument('--source', type=lambda s : s.lower(),
-                 choices=['lcmodel', 'fid-a', 'fid-a-2d', 'pygamma', *su_b], default='fid-a-2l',
+                 choices=[SOURCE_LCMODEL, SOURCE_FIDA, SOURCE_FIDA_2D, SOURCE_PYGAMMA, *su_b], default=SOURCE_DEFAULT,
                  help='Data source for the basis spectra (fid-a* requires Matlab).')
   p.add_argument('--manufacturer', type=lambda s : s.lower(),
                  choices=['siemens', 'ge', 'philips'], default='siemens',
@@ -292,6 +307,33 @@ def add_arguments_benchmark(p):
   p.add_argument('-m', '--model', help='Model to quantify spectra (path ending MODEL/METABOLITES/PULSE_SEQUENCE/ACQUISITIONS/DATATYPE/NORM/BATCH_SIZE/EPOCHS/TRAIN_DATASET/TRAINER-ID[/fold-N]).')
   p.add_argument('--norm', choices=['sum', 'max', 'none', 'default'], default='max',
                  help='Concentration normalisation: sum or max equal to 1; default means to use quantifier norm; none uses raw output)')
+  p.add_argument('--gradient', action='store_true',
+                 help='Also run gradient (GradCAM-like) visualization per variant (caeq models only).')
+  p.add_argument('--gradient-output-dir', type=str, default=None,
+                 help='Directory for gradient figures when --gradient is set.')
+
+def add_arguments_gradient(p):
+  """Add gradient (GradCAM-like) visualization command-line arguments.
+
+  Args:
+      p (argparse.ArgumentParser): Parser to add arguments to
+  """
+  p.add_argument('-d', '--dataset', type=str, default=None,
+                 help='Dataset path (dicom folder or path ending SOURCE/.../SIZE-ID).')
+  p.add_argument('-m', '--model', default=None,
+                 help='caeq model path (path ending CAEQ/METABOLITES/.../TRAINER-ID[/fold-N]).')
+  p.add_argument('--output-dir', type=str, default=None,
+                 help='Directory to save gradient figures (default: dataset path).')
+  p.add_argument('--metabolite', type=str, nargs='*', default=None,
+                 help='Metabolite(s) to plot (e.g. GABA); default all with concentration > 0.')
+  p.add_argument('--threshold', choices=['mad', 'median'], default='mad',
+                 help='Threshold method for gradient highlighting.')
+  p.add_argument('--k-mad', type=float, default=2.3,
+                 help='k for MAD threshold.')
+  p.add_argument('--screen-dpi', type=int, default=300,
+                 help='DPI for saved figures.')
+  p.add_argument('--no-show', action='store_true',
+                 help='Do not call plt.show() (save only when --verbose > 0).')
 
 def add_arguments_noise_mc(p):
   """Add noise Monte Carlo comparison arguments.
@@ -346,6 +388,21 @@ def add_arguments_linewidth_estimation(p):
                  help='Minimum SNR proxy to accept single estimator (default: linewidth_min_snr).')
   p.add_argument('--linewidth_prefer_sigma_mode', choices=['snr', 'mad', 'hybrid'], default='hybrid',
                  help='How to compute sigma when single estimator is accepted: snr floor, MAD spread, or max of both.')
+
+def add_arguments_difference(p):
+  # Add quantification arguments
+  p.add_argument('-d', '--dataset', type=str, help='Dataset for quantification (path ending SOURCE/MANUFACTURER/OMEGA/LINEWIDTH/METABOLITES/PULSE_SEQUENCE/NOISE_P-NOISE_TYPE-NOISE_MU-NOISE_SIGMA-SIZE-ID or dicom folder)')
+  p.add_argument('--norm', choices=['sum', 'max'], default='sum',
+                 help='Concentration normalisation: sum or max equal to 1')
+  p.add_argument('--acquisitions', type=str, nargs='+', default=['edit_off', 'edit_on', 'difference'],
+                 help='Acquisitions from pulse sequence used (megapress: edit_off, edit_on, difference).')
+  p.add_argument('--datatype', type=lambda s: s.lower(), nargs='+',
+                 choices=['magnitude', 'phase', 'real', 'imaginary'], default=['magnitude'],
+                 help='Data representation of spectrum.')
+  p.add_argument('--noise', type=str, default='clean', help='Load clean or noisy dicom file')
+  p.add_argument('--id', type=str, default='E4a', help='E1, E2, E3, E4a, E4b, E4c, E4d')
+  p.add_argument('--variant', type=str, default='MEGA_RAW_Combi_WS_ON', help='MEGA_Combi_WS_ON, MEGA_RAW_Combi_WS_ON')
+
 
 def gen_basis(args):
   """Generate basis set for MRS spectra.
@@ -508,9 +565,18 @@ def simulate(args):
           for ps in args.pulse_sequence:
             if ((s == "lcmodel" or s[0:3] == "su-") and l is None) or \
                ((s != "lcmodel" and s[0:3] != "su-") and l is not None):
-              bases.add(args.metabolites, s, m, o, l, ps,
-                        args.sample_rate, args.samples,
-                        path_basis=Cfg.val['path_basis'], search_basis=Cfg.val['search_basis'])
+              use_multi = (
+                any(metabolite.startswith('x') for metabolite in args.metabolites) or
+                Cfg.val.get('use_multibasis', False)
+              )
+              if use_multi:
+                bases.add_multi(args.metabolites, s, m, o, l, ps,
+                               args.sample_rate, args.samples,
+                               path_basis=Cfg.val['path_basis'], search_basis=Cfg.val['search_basis'])
+              else:
+                bases.add(args.metabolites, s, m, o, l, ps,
+                          args.sample_rate, args.samples,
+                          path_basis=Cfg.val['path_basis'], search_basis=Cfg.val['search_basis'])
               # Cache pool by linewidth for current s/m/o/ps combination only when unique
               try:
                 b = bases.get(args.metabolites, s, m, o, l, ps, sample_rate=args.sample_rate, samples=args.samples)
@@ -526,16 +592,20 @@ def simulate(args):
     print("# Generating dataset")
   # Generate datasets
   dataset = dataset.Dataset(name)
+  bases_list = []
+  spectra_basis_idx = []
   if linewidth_mode == 'fixed':
     # Legacy behavior: split evenly across all basis entries (including linewidth)
+    bases_list = list(bases)
     n0 = args.num // num_bases
     n1 = args.num % num_bases
-    for b in bases:
+    for i, b in enumerate(bases_list):
       n = n0 + (1 if n1 > 0 else 0)
       n1 -= 1
       if args.verbose > 0:
         print(f"Generating {n} spectra for {b}")
       dataset.generate_spectra(b, n, args.sample, verbose=args.verbose)
+      spectra_basis_idx.extend([i] * n)
   else:
     # Group by (source, manufacturer, omega, pulse_sequence) and generate once per group
     group_items = list(rep_basis.items())
@@ -544,9 +614,10 @@ def simulate(args):
     n0 = args.num // len(group_items)
     n1 = args.num % len(group_items)
     lw_vals = [v for v in lw if v is not None]
-    for key, b in group_items:
+    for idx, (key, b) in enumerate(group_items):
       n = n0 + (1 if n1 > 0 else 0)
       n1 -= 1
+      bases_list.append(b)
       pool = basis_pool.get(key, None)
       if pool is None:
         # Fallback: generate using the representative basis without mixing
@@ -561,13 +632,18 @@ def simulate(args):
                                  linewidth_mode=linewidth_mode,
                                  basis_pool=pool,
                                  lw_values=lw_vals)
+      spectra_basis_idx.extend([idx] * n)
   # Save without noise
   if args.verbose > 0:
     print(f"Saving dataset without noise: {dataset.name}")
   path = dataset.save(Cfg.val['path_simulation'])
   # Save with noise
   if args.noise_p > 0.0:
-    dataset.add_noise(args.noise_p, args.noise_type, args.noise_mu, args.noise_sigma, verbose=args.verbose)
+    add_noise_kw = dict(verbose=args.verbose)
+    if args.noise_type == "gg_random" and len(bases_list) > 0:
+      add_noise_kw["bases"] = bases_list
+      add_noise_kw["spectra_basis_idx"] = spectra_basis_idx
+    dataset.add_noise(args.noise_p, args.noise_type, args.noise_mu, args.noise_sigma, **add_noise_kw)
     if args.verbose > 0:
       print(f"Saving dataset with noise: {dataset.name}")
     path = dataset.save(Cfg.val['path_simulation'], path, spectra_only=True)
@@ -639,9 +715,9 @@ def generate_datasets(args):
         os.path.exists(os.path.join(Cfg.val['path_simulation'],name,na['num'][0]+"-1","spectra_noisy.joblib"))):
       if float(na['noise_p'][0]) > 0.0:
         if not os.path.exists(os.path.join(Cfg.val['path_simulation'],name,na['num'][0]+"-1","spectra_noisy.joblib")):
-          raise RuntimeError("No noisy dataset, even if requested: "+Cfg.val['path_simulation'],name,na['num'][0]+"-1")
+          raise RuntimeError(f"No noisy dataset, even if requested: {os.path.join(Cfg.val['path_simulation'], name, na['num'][0]+'-1')}")
       if not os.path.exists(os.path.join(Cfg.val['path_simulation'],name,na['num'][0]+"-1","spectra_clean.joblib")):
-        raise RuntimeError("Only noisy dataset exists for "+Cfg.val['path_simulation'],name,na['num'][0]+"-1")
+        raise RuntimeError(f"Only noisy dataset exists for {os.path.join(Cfg.val['path_simulation'], name, na['num'][0]+'-1')}")
       if args.verbose > 0:
         print(f"# Exists: {name}:{na['num'][0]}")
     else:
@@ -681,9 +757,7 @@ def compare(args):
   import mrsnet.dataset as dataset
   if (os.path.isfile(os.path.join(args.dataset,"spectra_noisy.joblib")) or
       os.path.isfile(os.path.join(args.dataset,"spectra_clean.joblib"))):
-    idl = get_std_name(args.dataset)
-    name = os.path.join(*idl[-9:-1])
-    ds_rest = idl[-1]
+    name, ds_rest = parse_dataset_path(args.dataset)
     if args.verbose > 0:
       print(f"# Loading dataset {name} : {ds_rest}")
     ds = dataset.Dataset.load(args.dataset)
@@ -747,9 +821,7 @@ def train(args):
   # Train sub-command
   import mrsnet.dataset as dataset
   # Standardise name, but could be path anyway
-  idl = get_std_name(args.dataset)
-  name = os.path.join(*idl[-9:-1])
-  ds_rest = idl[-1]
+  name, ds_rest = parse_dataset_path(args.dataset)
   args.metabolites.sort()
   args.acquisitions.sort()
   args.datatype.sort()
@@ -833,19 +905,7 @@ def train(args):
       # needs to exist already and we just load it.
       #
       # Load the autoencoder model
-      id = get_std_name(args.autoencoder)
-      name = []
-      for k in range(0,len(id)):
-        if id[k][0:3] == 'ae_' or id[k][0:4] == 'aeq_':
-          name = os.path.join(*id[k:k+6])
-          batchsize = id[k+6]
-          epochs = id[k+7]
-          train_model = id[k+8]
-          trainer = id[k+9]
-          rest = id[k+10] if len(id) > k+10 else '' # Folds
-          break
-      if len(name) == 0:
-        raise RuntimeError("Cannot get model name from model argument")
+      name, batchsize, epochs, train_model, trainer, rest, _ = parse_model_path(args.autoencoder, [(3, 'ae_'), (4, 'aeq_')])
       if args.verbose > 0:
         print(f"# Loading autoencoder model {name} : {batchsize} : {epochs} {train_model} : {trainer} : {rest}")
       folder = os.path.join(Cfg.val['path_model'], name, batchsize, epochs, train_model, trainer, rest)
@@ -1089,31 +1149,13 @@ def quantify(args):
   import mrsnet.dataset as dataset
   if os.path.isfile(os.path.join(args.dataset,"spectra_noisy.joblib")) or \
      os.path.isfile(os.path.join(args.dataset,"spectra_clean.joblib")):
-    idl = get_std_name(args.dataset)
-    ds_name = os.path.join(*idl[-9:-1])
-    ds_rest = idl[-1]
+    ds_name, ds_rest = parse_dataset_path(args.dataset)
     if args.verbose > 0:
       print(f"# Loading dataset {ds_name} : {ds_rest}")
     ds = dataset.Dataset.load(args.dataset)
   else:
     ds = None # Load later, as dicom and we don't know metabolites
-  idl = get_std_name(args.model)
-  name = []
-  for k in range(0,len(idl)):
-    if idl[k][0:4] == 'cnn_' or idl[k][0:3] == 'ae_' or idl[k][0:4] == 'aeq_' or idl[k][0:4] == 'caeq':
-      name = os.path.join(*idl[k:k+6])
-      batchsize = idl[k+6]
-      epochs = idl[k+7]
-      train_model = idl[k+8]
-      trainer = idl[k+9]
-      rest = idl[k+10] if len(idl) > k+10 else '' # Folds
-      if k > 0:
-        model_path = os.path.join(*idl[0:k])
-      else:
-        model_path = ""
-      break
-  if len(name) == 0:
-    raise RuntimeError("Cannot get model name from model argument")
+  name, batchsize, epochs, train_model, trainer, rest, model_path = parse_model_path(args.model)
   if args.verbose > 0:
     print(f"# Loading model {name} : {batchsize} : {epochs} {train_model} : {trainer} : {rest}")
   folder = None
@@ -1259,6 +1301,230 @@ def quantify(args):
                 verbose=args.verbose, prefix=os.path.join(ds_name,ds_rest).replace("/","_")+"_"+args.norm,
                 image_dpi=Cfg.val['image_dpi'], screen_dpi=Cfg.val['screen_dpi'], norm=args.norm)
 
+
+def run_gradient_visualization(quantifier, d_inp, d_out, output_dir, metabolite_filter=None,
+                              threshold='mad', k_mad=2.3, screen_dpi=300, verbose=0, show=True):
+  """GradCAM-like input-gradient visualization for caeq models.
+
+  Computes gradients of concentration outputs w.r.t. input spectra and plots
+  them (diff / edit_off / edit_on). Only supports AutoencoderQuantifier (caeq).
+
+  Args:
+      quantifier: AutoencoderQuantifier instance (must have .caeq).
+      d_inp: Input spectra from dataset export, shape (batch, acq*datatype, freq).
+      d_out: Output concentrations, shape (batch, n_metabolites).
+      output_dir: Directory to save figures.
+      metabolite_filter: Optional list of metabolite names to plot (e.g. ['GABA']); None = all.
+      threshold: 'mad' or 'median' for gradient threshold.
+      k_mad: k for MAD threshold.
+      screen_dpi: DPI for saved figures.
+      verbose: Verbosity level; >0 to save figures.
+      show: Whether to call plt.show().
+  """
+  import numpy as np
+  import tensorflow as tf
+  if not hasattr(quantifier, 'caeq') or quantifier.caeq is None:
+    raise RuntimeError("run_gradient_visualization requires an AutoencoderQuantifier (caeq) with .caeq model")
+  os.makedirs(output_dir, exist_ok=True)
+  d_inp_tf = tf.convert_to_tensor(d_inp, dtype=tf.float32)
+  d_inp_tf = tf.reshape(d_inp_tf, (d_inp_tf.shape[0], d_inp_tf.shape[1] * d_inp_tf.shape[2], d_inp_tf.shape[3]))
+  n_samples = d_inp_tf.shape[0]
+  n_metabolites = d_out.shape[-1]
+  low_ppm = -1
+  high_ppm = -4.5
+  n_points_axis = 2048
+  step = (low_ppm - high_ppm) / (n_points_axis - 1)
+  num_points = 1
+  file_name_diff = 'Gradient_diff.png'
+  file_name_off = 'Gradient_edit_off.png'
+  file_name_on = 'Gradient_edit_on.png'
+  fig1 = plt.figure(figsize=(60, 6 * max(1, n_samples)))
+  fig2 = plt.figure(figsize=(60, 6 * max(1, n_samples)))
+  fig3 = plt.figure(figsize=(60, 6 * max(1, n_samples)))
+  any_plotted = False
+  for i in range(n_samples):
+    for c in range(n_metabolites):
+      metabolite_str = quantifier.metabolites[c]
+      if metabolite_filter is not None and metabolite_str not in metabolite_filter:
+        continue
+      if d_out[i, c] <= 0:
+        continue
+      d_inp_i = d_inp_tf[i]
+      d_inp_i_tf = tf.reshape(d_inp_i, [1, d_inp_tf.shape[-2], d_inp_tf.shape[-1]])
+      with tf.GradientTape() as tape:
+        tape.watch(d_inp_i_tf)
+        pre = quantifier.caeq(d_inp_i_tf)
+        target_predictions = pre[1][:, c]
+      gradients = tape.gradient(target_predictions, d_inp_i_tf)
+      d_inp_i_tf_numpy = d_inp_i_tf.numpy()
+      gradients_numpy = gradients.numpy()
+      grad_diff = gradients_numpy[0, 0]
+      grad_off = gradients_numpy[0, 1]
+      grad_on = gradients_numpy[0, 2]
+      freq_diff = d_inp_i_tf_numpy[0, 0]
+      freq_off = d_inp_i_tf_numpy[0, 1]
+      freq_on = d_inp_i_tf_numpy[0, 2]
+      grad_diff_med = np.median(grad_diff)
+      grad_diff_mad = np.median(np.abs(grad_diff - grad_diff_med))
+      grad_diff_thres = grad_diff_med + k_mad * grad_diff_mad
+      grad_off_med = np.median(grad_off)
+      grad_off_mad = np.median(np.abs(grad_off - grad_off_med))
+      grad_off_thres = grad_off_med + k_mad * grad_off_mad
+      grad_on_med = np.median(grad_on)
+      grad_on_mad = np.median(np.abs(grad_on - grad_on_med))
+      grad_on_thres = grad_on_med + k_mad * grad_on_mad
+      grad_diff_abs = np.abs(grad_diff)
+      grad_off_abs = np.abs(grad_off)
+      grad_on_abs = np.abs(grad_on)
+      grad_diff_mabs = np.median(grad_diff_abs)
+      grad_off_mabs = np.median(grad_off_abs)
+      grad_on_mabs = np.median(grad_on_abs)
+      if threshold == 'median':
+        grad_diff_indices = np.where(grad_diff_abs > grad_diff_mabs)[0]
+        grad_off_indices = np.where(grad_off_abs > grad_off_mabs)[0]
+        grad_on_indices = np.where(grad_on_abs > grad_on_mabs)[0]
+      else:
+        grad_diff_indices = np.where(grad_diff_abs > grad_diff_thres)[0]
+        grad_off_indices = np.where(grad_off_abs > grad_off_thres)[0]
+        grad_on_indices = np.where(grad_on_abs > grad_on_thres)[0]
+      def ranges_from_indices(indices):
+        diffs = np.diff(indices)
+        split_points = np.where(diffs > 1)[0] + 1
+        out = []
+        start_idx = 0
+        for split_idx in split_points:
+          if split_idx - start_idx > num_points:
+            out.append((indices[start_idx], indices[split_idx - 1]))
+          start_idx = split_idx
+        if len(indices) - start_idx > num_points:
+          out.append((indices[start_idx], indices[-1]))
+        return out
+      grad_diff_ranges = ranges_from_indices(grad_diff_indices)
+      grad_off_ranges = ranges_from_indices(grad_off_indices)
+      grad_on_ranges = ranges_from_indices(grad_on_indices)
+      if threshold == 'mad':
+        file_name_diff = f'Gradient_mad_{metabolite_str}_diff_{num_points}points_k={k_mad}@{screen_dpi}.png'
+        file_name_off = f'Gradient_mad_{metabolite_str}_off_{num_points}points_k={k_mad}@{screen_dpi}.png'
+        file_name_on = f'Gradient_mad_{metabolite_str}_on_{num_points}points_k={k_mad}@{screen_dpi}.png'
+      else:
+        file_name_diff = f'Gradient_med_{metabolite_str}_diff_{num_points}points@{screen_dpi}.png'
+        file_name_off = f'Gradient_med_{metabolite_str}_off_{num_points}points@{screen_dpi}.png'
+        file_name_on = f'Gradient_med_{metabolite_str}_on_{num_points}points@{screen_dpi}.png'
+      any_plotted = True
+      ax1 = fig1.add_subplot(n_samples, 1, i + 1)
+      ax1.plot(freq_diff, label='difference_freq')
+      ax1.plot(grad_diff, label='difference_grad', color='orange', linewidth=2.0, alpha=0.7)
+      if threshold == 'median':
+        ax1.plot(grad_diff_indices, grad_diff[grad_diff_abs > grad_diff_mabs], 'o', color='red', alpha=0.7, markersize=1, label=f'>{num_points} continuous data points')
+      else:
+        ax1.plot(grad_diff_indices, grad_diff[grad_diff_abs > grad_diff_thres], 'o', color='red', alpha=0.7, markersize=1, label=f'>{num_points} continuous data points')
+      for start_idx, end_idx in grad_diff_ranges:
+        ax1.axvspan(start_idx, end_idx, color='red', alpha=0.3)
+      x_labels = np.linspace(-4.5, -1.0, 10)
+      x_positions = np.linspace(0, len(freq_diff) - 1, 10)
+      ax1.set_xticks(x_positions)
+      ax1.set_xticklabels([f"{x:.1f}" for x in x_labels])
+      ax1.set_ylim(grad_diff.min() * 2, grad_diff.max() * 2)
+      ax1.legend()
+      ax1.set_title(f'Input Spectrum and Gradient (difference) {metabolite_str} spectrum {i} con_c={d_out[i, c]:.4f} {quantifier.norm}')
+      ax1.set_xlabel('ppm')
+      ax1.set_ylabel('Freq / Gradient')
+      ax2 = fig2.add_subplot(n_samples, 1, i + 1)
+      ax2.plot(freq_off, label='edit_off_freq')
+      ax2.plot(grad_off, label='edit_off_grad', color='orange', linewidth=2.0, alpha=0.7)
+      if threshold == 'median':
+        ax2.plot(grad_off_indices, grad_off[grad_off_abs > grad_off_mabs], 'o', color='red', alpha=0.7, markersize=1, label=f'>{num_points} continuous data points')
+      else:
+        ax2.plot(grad_off_indices, grad_off[grad_off_abs > grad_off_thres], 'o', color='red', alpha=0.7, markersize=1, label=f'>{num_points} continuous data points')
+      for start_idx, end_idx in grad_off_ranges:
+        ax2.axvspan(start_idx, end_idx, color='red', alpha=0.3)
+      ax2.set_xticks(x_positions)
+      ax2.set_xticklabels([f"{x:.1f}" for x in x_labels])
+      ax2.legend()
+      ax2.set_ylim(grad_off.min() * 2, grad_off.max() * 2)
+      ax2.set_title(f'Input Spectrum and Gradient (edit_off) {metabolite_str} spectrum {i} con_c={d_out[i, c]:.4f} {quantifier.norm}')
+      ax2.set_xlabel('ppm')
+      ax2.set_ylabel('Freq / Gradient')
+      ax3 = fig3.add_subplot(n_samples, 1, i + 1)
+      ax3.plot(freq_on, label='edit_on_freq')
+      ax3.plot(grad_on, label='edit_on_grad', color='orange', linewidth=2.0, alpha=0.7)
+      if threshold == 'median':
+        ax3.plot(grad_on_indices, grad_on[grad_on_abs > grad_on_mabs], 'o', color='red', alpha=0.7, markersize=1, label=f'>{num_points} continuous data points')
+      else:
+        ax3.plot(grad_on_indices, grad_on[grad_on_abs > grad_on_thres], 'o', color='red', alpha=0.7, markersize=1, label=f'>{num_points} continuous data points')
+      for start_idx, end_idx in grad_on_ranges:
+        ax3.axvspan(start_idx, end_idx, color='red', alpha=0.3)
+      ax3.set_xticks(x_positions)
+      ax3.set_xticklabels([f"{x:.1f}" for x in x_labels])
+      ax3.legend()
+      ax3.set_ylim(grad_on.min() * 2, grad_on.max() * 2)
+      ax3.set_title(f'Input Spectrum and Gradient (edit_on) {metabolite_str} spectrum {i} con_c={d_out[i, c]:.4f} {quantifier.norm}')
+      ax3.set_xlabel('ppm')
+      ax3.set_ylabel('Freq / Gradient')
+      break
+  fig1.tight_layout()
+  fig2.tight_layout()
+  fig3.tight_layout()
+  if verbose > 0 and any_plotted:
+    fig1.savefig(os.path.join(output_dir, file_name_diff), dpi=screen_dpi)
+    fig2.savefig(os.path.join(output_dir, file_name_off), dpi=screen_dpi)
+    fig3.savefig(os.path.join(output_dir, file_name_on), dpi=screen_dpi)
+  if show:
+    plt.show()
+  plt.close(fig1)
+  plt.close(fig2)
+  plt.close(fig3)
+
+
+def gradient(args):
+  """GradCAM-like input-gradient visualization for caeq models.
+
+  Loads a caeq model and dataset, exports spectra/concentrations, and runs
+  run_gradient_visualization. Only caeq models are supported.
+  """
+  if not args.model or not args.dataset:
+    raise RuntimeError("gradient subcommand requires -m/--model and -d/--dataset")
+  try:
+    name, batchsize, epochs, train_model, trainer, rest, model_path = parse_model_path(args.model, [(4, 'caeq')])
+  except RuntimeError:
+    raise RuntimeError("gradient subcommand only supports caeq models; model path must contain caeq_... (got -m/--model)") from None
+  from mrsnet.ae_quantifier import AutoencoderQuantifier
+  folder = None
+  try:
+    folder = os.path.join(model_path, name, batchsize, epochs, train_model, trainer, rest)
+    quantifier = AutoencoderQuantifier.load(folder)
+  except Exception:
+    try:
+      folder = os.path.join(Cfg.val['path_model'], name, batchsize, epochs, train_model, trainer, rest)
+      quantifier = AutoencoderQuantifier.load(folder)
+    except Exception:
+      raise RuntimeError("caeq model not found") from None
+  import mrsnet.dataset as dataset
+  if args.verbose > 0:
+    print(f"# Loading dataset {args.dataset}")
+  concentrations = os.path.join(args.dataset, "concentrations.json")
+  if not os.path.isfile(concentrations):
+    concentrations = None
+  ds = dataset.Dataset(args.dataset).load_dicoms(args.dataset,
+                                                 concentrations=concentrations,
+                                                 metabolites=quantifier.metabolites,
+                                                 verbose=args.verbose)
+  if len(ds.spectra) < 1:
+    raise RuntimeError("No spectra found")
+  d_inp, d_out = ds.export(metabolites=quantifier.metabolites, norm=quantifier.norm,
+                           acquisitions=quantifier.acquisitions, datatype=quantifier.datatype,
+                           low_ppm=quantifier.low_ppm, high_ppm=quantifier.high_ppm,
+                           n_fft_pts=quantifier.fft_samples, verbose=args.verbose)
+  output_dir = args.output_dir if args.output_dir else os.path.join(os.getcwd(), args.dataset)
+  run_gradient_visualization(quantifier, d_inp, d_out, output_dir,
+                            metabolite_filter=args.metabolite,
+                            threshold=args.threshold,
+                            k_mad=args.k_mad,
+                            screen_dpi=args.screen_dpi,
+                            verbose=args.verbose,
+                            show=not args.no_show)
+
+
 def benchmark(args):
   """Benchmark MRS spectra quantification model.
 
@@ -1268,24 +1534,7 @@ def benchmark(args):
   # Benchmark sub-command
   if args.verbose > 0:
     print(f"# Loading model {args.model}")
-  idl = get_std_name(args.model)
-  name = []
-  for k in range(0,len(idl)):
-    if idl[k][0:4] == 'cnn_' or idl[k][0:4] == 'aeq_' or idl[k][0:4] == 'caeq' or idl[k][0:4] == 'qnet' or idl[k][0:4] == 'fcnn' or idl[k][0:4] == 'qmrs' or idl[k][0:6] == 'encdec':
-      name = os.path.join(*idl[k:k+6])
-      batchsize = idl[k+6]
-      epochs = idl[k+7]
-      train_model = idl[k+8]
-      trainer = idl[k+9]
-      rest = idl[k+10] if len(idl) > k+10 else '' # Folds
-      if k > 0:
-        model_path = os.path.join(*idl[0:k])
-      else:
-        model_path = ""
-      break
-  if len(name) == 0:
-    raise RuntimeError("Cannot get model name from model argument")
-
+  name, batchsize, epochs, train_model, trainer, rest, model_path = parse_model_path(args.model)
   if args.verbose > 0:
     print(f"# Model {name} : {batchsize} : {epochs} : {train_model} : {trainer} : {rest}")
   if name[0:4] == "cnn_":
@@ -1469,6 +1718,12 @@ def benchmark(args):
                     show_conc=True, save_conc=True,
                     verbose=args.verbose, prefix=b_id+"_"+variant+"_"+args.norm, image_dpi=Cfg.val['image_dpi'],
                     screen_dpi=Cfg.val['screen_dpi'],norm=args.norm)
+      if getattr(args, 'gradient', False) and hasattr(quantifier, 'caeq') and quantifier.caeq is not None:
+        base = getattr(args, 'gradient_output_dir', None) or os.path.join(dest_folder, 'gradient')
+        grad_dir = os.path.join(base, b_id, variant)
+        run_gradient_visualization(quantifier, d_inp, d_out, grad_dir,
+                                  metabolite_filter=None, threshold='mad', k_mad=2.3,
+                                  screen_dpi=Cfg.val['screen_dpi'], verbose=args.verbose, show=False)
       # Accumulate for aggregated analysis
       all_inp.append(d_inp)
       all_out.append(d_out)
@@ -2154,6 +2409,57 @@ def get_std_name(name):
       break
   idl.reverse()
   return idl
+
+
+def parse_dataset_path(dataset_path):
+  """Parse dataset path into name and rest components.
+
+  Args:
+      dataset_path (str): Path to dataset (e.g. .../SOURCE/MANUFACTURER/OMEGA/LINEWIDTH/METABOLITES/PULSE_SEQUENCE/SAMPLE/NOISE_SPEC/SIZE-ID).
+
+  Returns
+  -------
+      tuple: (name, ds_rest) where name is os.path.join of components -9:-1, ds_rest is last component.
+  """
+  idl = get_std_name(dataset_path)
+  if len(idl) < 2:
+    raise RuntimeError("Dataset path too short to parse")
+  name = os.path.join(*idl[-9:-1]) if len(idl) >= 9 else os.path.join(*idl[:-1])
+  ds_rest = idl[-1]
+  return (name, ds_rest)
+
+
+def parse_model_path(model_arg, prefixes=None):
+  """Parse model path into components for loading.
+
+  Args:
+      model_arg (str): Path or path fragment containing model type and folder structure.
+      prefixes (list, optional): List of (length, prefix) for model type match, e.g. (4, 'caeq'). If None, uses all known model prefixes.
+
+  Returns
+  -------
+      tuple: (name, batchsize, epochs, train_model, trainer, rest, model_path).
+
+  Raises
+  ------
+      RuntimeError: If no known model prefix found in path.
+  """
+  if prefixes is None:
+    prefixes = [(4, 'cnn_'), (3, 'ae_'), (4, 'aeq_'), (4, 'caeq'), (4, 'qnet'), (4, 'fcnn'), (4, 'qmrs'), (6, 'encdec')]
+  idl = get_std_name(model_arg)
+  for k in range(len(idl)):
+    for (s, p) in prefixes:
+      if len(idl[k]) >= s and idl[k][:s] == p and len(idl) >= k + 10:
+        name = os.path.join(*idl[k:k+6])
+        batchsize = idl[k+6]
+        epochs = idl[k+7]
+        train_model = idl[k+8]
+        trainer = idl[k+9]
+        rest = idl[k+10] if len(idl) > k+10 else ''
+        model_path = os.path.join(*idl[0:k]) if k > 0 else ""
+        return (name, batchsize, epochs, train_model, trainer, rest, model_path)
+  raise RuntimeError("Cannot get model name from model argument")
+
 
 if __name__ == '__main__':
   # Find base folder

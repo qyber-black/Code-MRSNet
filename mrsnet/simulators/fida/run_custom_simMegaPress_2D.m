@@ -95,6 +95,7 @@ for ii = 1:length(metabolites)
       % Use cache-based generator: simulate once unbroadened and apply all linewidths
       spinSys = metabolites{ii};
       load spinSystems;
+      load('MRSNet-spinSystems.mat');
       sys = eval(['sys' spinSys])
       m_name = metabolites{ii};
       omega  = p.Bfield*gamma*1e-6; % MHz
