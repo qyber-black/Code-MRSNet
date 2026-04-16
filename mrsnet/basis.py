@@ -401,13 +401,13 @@ class Basis:
         paras[p][a] = {}
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
-          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy().reshape(-1, 1)
+          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy(copy=True).reshape(-1, 1)
           if p == 'Shape':
             raw_data = np.clip(raw_data, 1e-5, None)
             raw_data = np.log(raw_data)
           if p != 'Shape':
             highest_peak = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][
-              "HighestPeakMetabolitConcetration"].to_numpy().reshape(-1, 1)
+              "HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1, 1)
             raw_data /= highest_peak
           paras[p][a][dt] = raw_data
           lo, hi = np.min(raw_data), np.max(raw_data)
@@ -475,13 +475,13 @@ class Basis:
         paras[p][a] = {}
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
-          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy().reshape(-1, 1)
+          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy(copy=True).reshape(-1, 1)
           if p == 'Shape':
             raw_data = np.clip(raw_data, 1e-5, None)
             raw_data = np.log(raw_data)
           if p != 'Shape':
             highest_peak = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][
-              "HighestPeakMetabolitConcetration"].to_numpy().reshape(-1, 1)
+              "HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1, 1)
             raw_data /= highest_peak
           paras[p][a][dt] = raw_data
           lo, hi = np.min(raw_data), np.max(raw_data)
@@ -547,14 +547,14 @@ class Basis:
         paras[p][a] = {}
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
-          paras[p][a][dt] = df[(df['Acquisition']==a) & (df['Datatype']==dt)][p].to_numpy().reshape(-1,1)
+          paras[p][a][dt] = df[(df['Acquisition']==a) & (df['Datatype']==dt)][p].to_numpy(copy=True).reshape(-1,1)
           if p != 'Shape':
             # Noise estimation has been done on the spectra where the largest peak is scaled to the largest basis
             # spectrum peak (usually NAA). This is then multiplied with the concentration of the metabolite with the
             # largest peak. This concentration is stored in the CSV file and here we scale the GG distribution such
             # that the largest concentration becomes 1 to unify the noise scales w.r.t. the concentration of the
             # largest peak metabolite to give a single sampled distribution. (affecting onle Scale and Location)
-            paras[p][a][dt] /= df[(df['Acquisition']==a) & (df['Datatype']==dt)]["HighestPeakMetabolitConcetration"].to_numpy().reshape(-1,1)
+            paras[p][a][dt] /= df[(df['Acquisition']==a) & (df['Datatype']==dt)]["HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1,1)
           lo, hi = np.min(paras[p][a][dt]), np.max(paras[p][a][dt])
           kdes[p][a][dt] = KernelDensity(algorithm='kd_tree', kernel='gaussian', bandwidth=(hi-lo)/20, leaf_size=1).fit(paras[p][a][dt])
           # FIXME: the bandwidth estimation taking (hi-lo)/20 is an estimate based on the samples; couuld maybe be done better.
@@ -617,7 +617,7 @@ class Basis:
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
 
-          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy().reshape(-1, 1)
+          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy(copy=True).reshape(-1, 1)
 
 
           if p == 'Shape':
@@ -633,7 +633,7 @@ class Basis:
             # that the largest concentration becomes 1 to unify the noise scales w.r.t. the concentration of the
             # largest peak metabolite to give a single sampled distribution. (affecting only Scale and Location)
             highest_peak = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][
-              "HighestPeakMetabolitConcetration"].to_numpy().reshape(-1, 1)
+              "HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1, 1)
             raw_data /= highest_peak
 
           paras[p][a][dt] = raw_data
@@ -706,14 +706,14 @@ class Basis:
         paras[p][a] = {}
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
-          paras[p][a][dt] = df[(df['Acquisition']==a) & (df['Datatype']==dt)][p].to_numpy().reshape(-1,1)
+          paras[p][a][dt] = df[(df['Acquisition']==a) & (df['Datatype']==dt)][p].to_numpy(copy=True).reshape(-1,1)
           if p != 'Shape':
             # Noise estimation has been done on the spectra where the largest peak is scaled to the largest basis
             # spectrum peak (usually NAA). This is then multiplied with the concentration of the metabolite with the
             # largest peak. This concentration is stored in the CSV file and here we scale the GG distribution such
             # that the largest concentration becomes 1 to unify the noise scales w.r.t. the concentration of the
             # largest peak metabolite to give a single sampled distribution. (affecting onle Scale and Location)
-            paras[p][a][dt] /= df[(df['Acquisition']==a) & (df['Datatype']==dt)]["HighestPeakMetabolitConcetration"].to_numpy().reshape(-1,1)
+            paras[p][a][dt] /= df[(df['Acquisition']==a) & (df['Datatype']==dt)]["HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1,1)
           lo, hi = np.min(paras[p][a][dt]), np.max(paras[p][a][dt])
           kdes[p][a][dt] = KernelDensity(algorithm='kd_tree', kernel='gaussian', bandwidth=(hi-lo)/20, leaf_size=1).fit(paras[p][a][dt])
           # FIXME: the bandwidth estimation taking (hi-lo)/20 is an estimate based on the samples; couuld maybe be done better.
@@ -1313,14 +1313,14 @@ class MultiBasis:
         paras[p][a] = {}
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
-          paras[p][a][dt] = df[(df['Acquisition']==a) & (df['Datatype']==dt)][p].to_numpy().reshape(-1,1)
+          paras[p][a][dt] = df[(df['Acquisition']==a) & (df['Datatype']==dt)][p].to_numpy(copy=True).reshape(-1,1)
           if p != 'Shape':
             # Noise estimation has been done on the spectra where the largest peak is scaled to the largest basis
             # spectrum peak (usually NAA). This is then multiplied with the concentration of the metabolite with the
             # largest peak. This concentration is stored in the CSV file and here we scale the GG distribution such
             # that the largest concentration becomes 1 to unify the noise scales w.r.t. the concentration of the
             # largest peak metabolite to give a single sampled distribution. (affecting onle Scale and Location)
-            paras[p][a][dt] /= df[(df['Acquisition']==a) & (df['Datatype']==dt)]["HighestPeakMetabolitConcetration"].to_numpy().reshape(-1,1)
+            paras[p][a][dt] /= df[(df['Acquisition']==a) & (df['Datatype']==dt)]["HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1,1)
           lo, hi = np.min(paras[p][a][dt]), np.max(paras[p][a][dt])
           kdes[p][a][dt] = KernelDensity(algorithm='kd_tree', kernel='gaussian', bandwidth=(hi-lo)/20, leaf_size=1).fit(paras[p][a][dt])
           # FIXME: the bandwidth estimation taking (hi-lo)/20 is an estimate based on the samples; couuld maybe be done better.
@@ -1383,7 +1383,7 @@ class MultiBasis:
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
 
-          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy().reshape(-1, 1)
+          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy(copy=True).reshape(-1, 1)
 
 
           if p == 'Shape':
@@ -1399,7 +1399,7 @@ class MultiBasis:
             # that the largest concentration becomes 1 to unify the noise scales w.r.t. the concentration of the
             # largest peak metabolite to give a single sampled distribution. (affecting only Scale and Location)
             highest_peak = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][
-              "HighestPeakMetabolitConcetration"].to_numpy().reshape(-1, 1)
+              "HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1, 1)
             raw_data /= highest_peak
 
           paras[p][a][dt] = raw_data
@@ -1468,13 +1468,13 @@ class MultiBasis:
         paras[p][a] = {}
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
-          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy().reshape(-1, 1)
+          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy(copy=True).reshape(-1, 1)
           if p == 'Shape':
             raw_data = np.clip(raw_data, 1e-5, None)
             raw_data = np.log(raw_data)
           if p != 'Shape':
             highest_peak = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][
-              "HighestPeakMetabolitConcetration"].to_numpy().reshape(-1, 1)
+              "HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1, 1)
             raw_data /= highest_peak
           paras[p][a][dt] = raw_data
           lo, hi = np.min(raw_data), np.max(raw_data)
@@ -1536,13 +1536,13 @@ class MultiBasis:
         paras[p][a] = {}
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
-          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy().reshape(-1, 1)
+          raw_data = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][p].to_numpy(copy=True).reshape(-1, 1)
           if p == 'Shape':
             raw_data = np.clip(raw_data, 1e-5, None)
             raw_data = np.log(raw_data)
           if p != 'Shape':
             highest_peak = df[(df['Acquisition'] == a) & (df['Datatype'] == dt)][
-              "HighestPeakMetabolitConcetration"].to_numpy().reshape(-1, 1)
+              "HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1, 1)
             raw_data /= highest_peak
           paras[p][a][dt] = raw_data
           lo, hi = np.min(raw_data), np.max(raw_data)
@@ -1609,14 +1609,14 @@ class MultiBasis:
         paras[p][a] = {}
         kdes[p][a] = {}
         for dt in df['Datatype'].unique():
-          paras[p][a][dt] = df[(df['Acquisition']==a) & (df['Datatype']==dt)][p].to_numpy().reshape(-1,1)
+          paras[p][a][dt] = df[(df['Acquisition']==a) & (df['Datatype']==dt)][p].to_numpy(copy=True).reshape(-1,1)
           if p != 'Shape':
             # Noise estimation has been done on the spectra where the largest peak is scaled to the largest basis
             # spectrum peak (usually NAA). This is then multiplied with the concentration of the metabolite with the
             # largest peak. This concentration is stored in the CSV file and here we scale the GG distribution such
             # that the largest concentration becomes 1 to unify the noise scales w.r.t. the concentration of the
             # largest peak metabolite to give a single sampled distribution. (affecting onle Scale and Location)
-            paras[p][a][dt] /= df[(df['Acquisition']==a) & (df['Datatype']==dt)]["HighestPeakMetabolitConcetration"].to_numpy().reshape(-1,1)
+            paras[p][a][dt] /= df[(df['Acquisition']==a) & (df['Datatype']==dt)]["HighestPeakMetabolitConcetration"].to_numpy(copy=True).reshape(-1,1)
           lo, hi = np.min(paras[p][a][dt]), np.max(paras[p][a][dt])
           kdes[p][a][dt] = KernelDensity(algorithm='kd_tree', kernel='gaussian', bandwidth=(hi-lo)/20, leaf_size=1).fit(paras[p][a][dt])
           # FIXME: the bandwidth estimation taking (hi-lo)/20 is an estimate based on the samples; couuld maybe be done better.

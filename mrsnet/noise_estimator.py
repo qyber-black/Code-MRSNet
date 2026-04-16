@@ -397,28 +397,53 @@ class GGNoiseEstimator:
             'edit_off': {'real': {}, 'imag': {}}
         }
 
-        freqs = []
-        for spectrum_name, freq_errors in self.freq_errors.items():
+        all_freqs = []
+        ref_freqs = None
+        needs_resample = self.freq_analysis_range is not None
+        for freq_errors in self.freq_errors.values():
             for acq in ['edit_on', 'edit_off']:
-                if len(freqs) == 0:
-                    freqs = freq_errors[acq]["freq"]
-                else:
-                    if len(freq_errors[acq]["freq"]) != len(freqs):
-                        raise ValueError(f"Frequency length mismatch for {spectrum_name}")
+                curr_freqs = np.asarray(freq_errors[acq]["freq"])
+                all_freqs.append(curr_freqs)
+                if ref_freqs is None:
+                    ref_freqs = curr_freqs
+                elif len(curr_freqs) != len(ref_freqs) or not np.allclose(curr_freqs, ref_freqs):
+                    needs_resample = True
+
+        if ref_freqs is None:
+            raise ValueError("No frequency errors available for analysis")
 
         if self.freq_analysis_range is not None:
-            orig_freqs = freq_errors[acq]["freq"]
             freqs = -self.freq_analysis_range
+        else:
+            overlap_min = max(np.min(curr_freqs) for curr_freqs in all_freqs)
+            overlap_max = min(np.max(curr_freqs) for curr_freqs in all_freqs)
+            if overlap_min >= overlap_max:
+                raise ValueError("No overlapping frequency range across spectra")
+
+            candidate_freqs = []
+            for curr_freqs in all_freqs:
+                mask = (curr_freqs >= overlap_min) & (curr_freqs <= overlap_max)
+                if np.count_nonzero(mask) == 0:
+                    continue
+                candidate_freqs.append(curr_freqs[mask])
+            if len(candidate_freqs) == 0:
+                raise ValueError("Unable to determine a common frequency grid across spectra")
+            freqs = min(candidate_freqs, key=len)
+
+        if needs_resample:
             resampled_errors = {}
             for spectrum_name, freq_errors in self.freq_errors.items():
                 resampled_errors[spectrum_name] = {}
                 for acq in ['edit_on', 'edit_off']:
+                    orig_freqs = np.asarray(freq_errors[acq]["freq"])
                     resampled_errors[spectrum_name][acq] = {
                         "real": np.interp(freqs, orig_freqs, freq_errors[acq]["real"]),
                         "imag": np.interp(freqs, orig_freqs, freq_errors[acq]["imag"]),
                         "freq": freqs
                     }
             self.freq_errors = resampled_errors
+        else:
+            freqs = ref_freqs
 
         results = {
             'edit_on': {'real': {}, 'imag': {}},
@@ -607,10 +632,20 @@ class GGNoiseEstimator:
     # Run the noise estimation process per spectrum
     def analyze_spectra_errors(self):
         try:
-            with open(os.path.join(Cfg.val['path_benchmark'], "benchmark_sequences.json"), 'r') as f:
-                benchmark_seqs = json.load(f)
+            series_path = os.path.join(Cfg.val['path_benchmark'], self.series)
+            preferred_variants = ["MEGA_Combi_WS_ON", "MEGA_RAW_Combi_WS_ON"]
+            variants = []
+            for variant in preferred_variants:
+                variant_path = os.path.join(series_path, variant)
+                if os.path.isdir(variant_path):
+                    variants.append(variant)
+            if len(variants) == 0:
+                raise ValueError(
+                    f"No supported benchmark variants found for {self.series} in {series_path}. "
+                    f"Expected one of: {', '.join(preferred_variants)}"
+                )
 
-            for variant in benchmark_seqs[self.series]:
+            for variant in variants:
                 variant_output_dir = os.path.join(self.output_dir, variant)
                 os.makedirs(variant_output_dir, exist_ok=True)
 

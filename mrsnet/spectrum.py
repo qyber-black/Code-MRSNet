@@ -557,6 +557,64 @@ class Spectrum:
         )
         self.fft += npfft.fftshift(npfft.fft(noise))
 
+    @staticmethod
+    def gg_rnd(location, scale, shape, n):
+        """Draw samples from a generalized Gaussian distribution."""
+        rnd = location + scale * (np.abs(np.random.gamma(1 / shape, scale=1, size=n)) ** (1 / shape))
+        rnd *= ((np.random.rand(n) < 0.5) * 2 - 1)
+        return rnd
+
+    @staticmethod
+    def gg_pdf(location, scale, shape, x):
+        """Evaluate generalized Gaussian density for x."""
+        from scipy.special import gamma
+
+        return shape / (2.0 * scale * gamma(1 / shape)) * np.exp(-((np.abs(x - location) / scale) ** shape))
+
+    def add_noise_gg_random(
+        self,
+        shape_re,
+        shape_im,
+        scale_re,
+        scale_im,
+        loc_re,
+        loc_im,
+        global_norm,
+    ):
+        """Add randomized generalized Gaussian noise in the frequency domain.
+
+        Parameters
+        ----------
+            shape_re (float): Shape parameter for real-component GG noise
+            shape_im (float): Shape parameter for imaginary-component GG noise
+            scale_re (float): Scale parameter for real-component GG noise
+            scale_im (float): Scale parameter for imaginary-component GG noise
+            loc_re (float): Location parameter for real-component GG noise
+            loc_im (float): Location parameter for imaginary-component GG noise
+            global_norm (float): Basis global normalization factor
+        """
+        if self.noise is not None:
+            raise RuntimeError("Adding noise twice is not advised")
+        # Keep GG noise metadata coarse-grained so edit_on/edit_off can still be
+        # recombined into a difference spectrum after independently sampled noise.
+        self.noise = ("gg", "random")
+
+        n = len(self.fft)
+        half_n = n // 2
+        if n % 2 != 0:
+            half_n += 1
+        noise_half = (
+            Spectrum.gg_rnd(loc_re, scale_re, shape_re, half_n)
+            + 1j * Spectrum.gg_rnd(loc_im, scale_im, shape_im, half_n)
+        ) / self.scale
+        if n % 2 == 0:
+            noise = np.concatenate([noise_half, noise_half[::-1]])
+        else:
+            noise = np.concatenate([noise_half, noise_half[-2::-1]])
+
+        # The GG parameters are already scaled at dataset level; keep parity with the source branch.
+        self.fft += noise
+
     def plot(self, axes, type="fft", mode="magnitude"):
         """Plot spectrum on given axes.
 
@@ -626,6 +684,12 @@ class Spectrum:
         if self.noise is not None:
             if self.noise[0] == "adc" and self.noise[1] == "normal":
                 super_title += f" - ADC Noise N({self.noise[2]},{self.noise[3]})"
+            elif (
+                self.noise[0] == "gg" and self.noise[1] == "random"
+            ) or (
+                self.noise[0] == "fft" and self.noise[1] == "gg_random"
+            ):
+                super_title += " - GG Noise"
             else:
                 raise RuntimeError("Unknown noise model")
 
@@ -743,6 +807,12 @@ class Spectrum:
         if noise is not None:
             if noise[0] == "adc" and noise[1] == "normal":
                 super_title += f" - ADC Noise N({noise[2]},{noise[3]})"
+            elif (
+                noise[0] == "gg" and noise[1] == "random"
+            ) or (
+                noise[0] == "fft" and noise[1] == "gg_random"
+            ):
+                super_title += " - GG Noise"
             else:
                 raise RuntimeError("Unknown noise model")
 
@@ -1361,8 +1431,7 @@ class Spectrum:
         fn = fn[:-1]
         idl = "/".join(fn)
         pid = dicom[TAG_PATIENT_ID].value
-        if len(pid) < 1:
-            idl += "/" + pid
+        idl += "/" + pid
 
         omega = float(info["[CSA Image Header Info]"]["ImagingFrequency"])
         dt = float(info["[CSA Image Header Info]"]["RealDwellTime"]) * 1e-9
@@ -1540,7 +1609,7 @@ class Spectrum:
             fn = fn[-4:]
         fn = fn[:-1]
         idl = "/".join(fn)
-        idl += pid
+        idl += "/" + pid
 
         cs = np.array([])
         if concentrations is not None:
