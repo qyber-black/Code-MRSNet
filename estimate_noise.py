@@ -37,15 +37,21 @@
 # SPDX-FileCopyrightText: Copyright (C) 2025 S Shermer <lw1660@gmail.com>, Swansea University
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+"""Run original or component-filtered MEGAPRESS noise estimation and diagnostic plots."""
+
+import argparse
 import os
 import sys
-import argparse
-import numpy as np
 import traceback
 
-from mrsnet.cfg import Cfg
+import numpy as np
+
 import mrsnet.molecules as molecules
+from component_mask_noise_estimator import ComponentMaskGGNoiseEstimator, build_component_frequency_ranges
+from mrsnet.cfg import Cfg
 from mrsnet.noise_estimator import GGNoiseEstimator
+from noise_ppm_mask_selector import run_ppm_mask_selection
+
 
 def parse_frequency_ranges(ranges_str):
     """Parse frequency ranges string into list of tuples.
@@ -53,7 +59,8 @@ def parse_frequency_ranges(ranges_str):
     Args:
         ranges_str (str): Comma-separated list of START:END ranges
 
-    Returns:
+    Returns
+    -------
         list: List of (start, end) tuples in ascending ppm order
 
     Example:
@@ -80,7 +87,8 @@ def parse_frequency_analysis_range(str):
     Args:
         str (str): String in format MIN:STEP:MAX defining frequency range
 
-    Returns:
+    Returns
+    -------
         np.ndarray: Array of frequency values from MIN to MAX with step STEP
 
     Example:
@@ -109,13 +117,97 @@ def parse_frequency_analysis_range(str):
         raise ValueError(f"Invalid frequency analysis range format. Expected MIN:STEP:MAX. Got: {str}") from e
 
 def main():
+    """Parse noise-estimation options and run the selected independent workflow."""
     su_b = Cfg.get_su_bases()
 
     parser = argparse.ArgumentParser(description='Estimate noise parameters from MEGAPRESS spectra')
     parser.add_argument('series', nargs='+', help='One or more benchmark series identifiers (e.g., E1 E2 E3)')
     parser.add_argument('--results-dir', default='data/noise-estimation', help='Output directory')
     parser.add_argument('--plot', action='store_true', help='Generate diagnostic plots')
+    parser.add_argument('--plot-maxnorm', action='store_true',
+                        help='Add independent max-normalized comparison plots without changing noise fitting.')
+    parser.add_argument(
+        '--select-ppm-mask-only',
+        action='store_true',
+        help='Only build and output the final global ppm mask for noise estimation.'
+    )
+    parser.add_argument(
+        '--ppm-mask-epsilon',
+        type=float,
+        default=0.01,
+        help='Near-zero threshold epsilon used for automatic global ppm mask selection.'
+    )
+    parser.add_argument(
+        '--ppm-mask-min-interval-length',
+        type=float,
+        default=0.1,
+        help='Minimum ppm interval length retained in the final automatic global ppm mask.'
+    )
+    parser.add_argument(
+        '--ppm-mask-reference-linewidth',
+        type=float,
+        default=None,
+        help='Reference linewidth in Hz used to build the global ppm mask reference spectrum. Defaults to --linewidth.'
+    )
+    parser.add_argument(
+        '--ppm-mask-reference-concentration',
+        type=float,
+        default=1.0,
+        help='Common metabolite concentration value used to build the global ppm mask reference spectrum.'
+    )
+    parser.add_argument(
+        '--ppm-mask-reference-acquisition',
+        type=str,
+        choices=['edit_off', 'edit_on', 'difference'],
+        default=None,
+        help='Reference acquisition used for ppm mask simulation. Defaults to both edit_off and edit_on.'
+    )
+    parser.add_argument(
+        '--maxnorm-plot-only',
+        action='store_true',
+        help='Generate only the max-normalized simulated-vs-experimental comparison plots and skip noise estimation.'
+    )
+    parser.add_argument(
+        '--plot-mask-reference-overlay',
+        action='store_true',
+        help='Generate extra diagnostic plots that overlay the global mask reference spectrum on each phantom plot.'
+    )
+    parser.add_argument(
+        '--mask-reference-overlay-sample-rate',
+        type=lambda v : (abs(int(v))//2)*2,
+        default=None,
+        help='Sample rate for the overlaid mask reference spectrum. Defaults to --sample_rate.'
+    )
+    parser.add_argument(
+        '--mask-reference-overlay-samples',
+        type=lambda v : (abs(int(v))//2)*2,
+        default=None,
+        help='Number of samples for the overlaid mask reference spectrum. Defaults to --samples.'
+    )
     parser.add_argument('--filter', type=str, help='Frequency ranges (in ppm) to use for error distribution calculation. Format: START:END,START:END,...')
+    parser.add_argument(
+        '--filter-real',
+        '--real-filter',
+        dest='filter_real',
+        type=str,
+        help='Frequency ranges (in ppm) used only for real-component noise fitting. Format: START:END,START:END,...'
+    )
+    parser.add_argument(
+        '--filter-imaginary',
+        '--imaginary-filter',
+        '--filter-imag',
+        dest='filter_imaginary',
+        type=str,
+        help='Frequency ranges (in ppm) used only for imaginary-component noise fitting. Format: START:END,START:END,...'
+    )
+    parser.add_argument(
+        '--component-fit-target',
+        choices=['residual', 'experimental'],
+        default='residual',
+        help='Signal fitted in component-filter mode: residual fits experimental-simulated; experimental fits scaled experimental signal directly.'
+    )
+    parser.add_argument('--component-min-samples', type=int, default=8,
+                        help='Minimum finite samples for each component fit, including per-frequency fits (minimum 4).')
     parser.add_argument('--fitting-method', choices=['curve_fit', 'mcmc'], default='curve_fit',
                       help='Method to use for fitting generalized Gaussian distribution')
     parser.add_argument('--freq-analysis-range', type=str,
@@ -134,7 +226,9 @@ def main():
     parser.add_argument('--omega', type=float, default=123.23, nargs=1,
                         help='Scanner frequency in MHz (default 123.23 MHz for 2.89 T Siemens scanner).')
     parser.add_argument('--linewidth', type=float, nargs=1, default=2.0,
-                        help='Linewidths to be used for simulation (not possible for lcmodel, su-*).')
+                        help='Linewidth to be used for noise-estimation simulation and original comparison plots (not possible for lcmodel, su-*).')
+    parser.add_argument('--maxnorm-plot-linewidth', '--unit-plot-linewidth', type=float, nargs=1, default=10.0,
+                        help='Linewidth used only for max-normalized concentration simulated-vs-experimental plots.')
     parser.add_argument('--pulse_sequence', type=lambda s : s.lower(), nargs=1,
                         choices=['megapress'], default="megapress",
                         help='Pulse sequence (placeholder).')
@@ -145,38 +239,141 @@ def main():
     args = parser.parse_args()
 
     # Process each series
+    had_errors = False
     for series in args.series:
         try:
             print(f"Processing series: {series}")
-            estimator = GGNoiseEstimator(
-                series=series,
-                output_dir=args.results_dir,
-                plot=args.plot,
-                metabolites=args.metabolites,
-                source=args.source,
-                manufacturer=args.manufacturer,
-                omega=args.omega,
-                linewidth=args.linewidth,
-                pulse_sequence=args.pulse_sequence,
-                sample_rate=args.sample_rate,
-                samples=args.samples,
-                fitting_method=args.fitting_method,
-                frequency_ranges=parse_frequency_ranges(args.filter),
-                freq_analysis_range=parse_frequency_analysis_range(args.freq_analysis_range)
-            )
-            print("  Estimating noise per spectrum...")
-            spectra_noise = estimator.analyze_spectra_errors()
-            print("  Estimating per frequency noise over spectra...")
-            freq_noise = estimator.analyze_frequency_errors()
+            if args.select_ppm_mask_only:
+                basis_source = args.source[0] if isinstance(args.source, list) else args.source
+                basis_manufacturer = args.manufacturer[0] if isinstance(args.manufacturer, list) else args.manufacturer
+                basis_omega = args.omega[0] if isinstance(args.omega, list) else args.omega
+                basis_pulse_sequence = args.pulse_sequence[0] if isinstance(args.pulse_sequence, list) else args.pulse_sequence
+                basis_linewidth = args.linewidth[0] if isinstance(args.linewidth, list) else args.linewidth
+                basis_metabolites_tag = "-".join(args.metabolites)
+                epsilon_tag = f"{args.ppm_mask_epsilon:g}".replace(".", "p")
+                linewidth_tag = f"{basis_linewidth:g}".replace(".", "p")
+                mask_output_dir = os.path.join(
+                    args.results_dir,
+                    f"{series}_{basis_source}_{basis_pulse_sequence}_{basis_metabolites_tag}_lw{linewidth_tag}_eps{epsilon_tag}_mask-selection"
+                )
+                result = run_ppm_mask_selection(
+                    series=series,
+                    output_dir=mask_output_dir,
+                    metabolites=args.metabolites,
+                    source=basis_source,
+                    manufacturer=basis_manufacturer,
+                    omega=basis_omega,
+                    pulse_sequence=basis_pulse_sequence,
+                    sample_rate=args.sample_rate,
+                    samples=args.samples,
+                    epsilon=args.ppm_mask_epsilon,
+                    min_interval_length=args.ppm_mask_min_interval_length,
+                    reference_linewidth=(
+                        basis_linewidth if args.ppm_mask_reference_linewidth is None else args.ppm_mask_reference_linewidth
+                    ),
+                    reference_concentration=args.ppm_mask_reference_concentration,
+                    reference_acquisitions=(
+                        (args.ppm_mask_reference_acquisition,)
+                        if args.ppm_mask_reference_acquisition is not None
+                        else ("edit_off", "edit_on")
+                    ),
+                    plot=args.plot,
+                )
+                print("  Final selected ppm intervals by component and acquisition:")
+                for component, component_result in result["components"].items():
+                    print(f"    {component}:")
+                    for acquisition, acquisition_result in component_result.items():
+                        print(f"      {acquisition}:")
+                        for start, end in acquisition_result["intervals_display_ppm"]:
+                            print(f"        [{start:.6f}, {end:.6f}]")
+                print(f"  Saved mask JSON: {result['mask_file']}")
+                continue
+            component_frequency_ranges = None
+            estimator_cls = GGNoiseEstimator
+            using_component_filters = args.filter_real is not None or args.filter_imaginary is not None
+            basis_linewidth = args.linewidth[0] if isinstance(args.linewidth, list) else args.linewidth
+            if args.component_fit_target != "residual" and not using_component_filters:
+                raise ValueError("--component-fit-target experimental requires --filter-real and/or --filter-imaginary")
+            if args.plot_mask_reference_overlay and not using_component_filters:
+                raise ValueError("--plot-mask-reference-overlay requires --filter-real and/or --filter-imaginary")
+            if args.plot_mask_reference_overlay and not args.plot:
+                raise ValueError("--plot-mask-reference-overlay requires --plot")
+            if args.plot_mask_reference_overlay and args.maxnorm_plot_only:
+                raise ValueError("--plot-mask-reference-overlay cannot be used with --maxnorm-plot-only")
+            if using_component_filters:
+                if args.filter is not None:
+                    raise ValueError("--filter cannot be combined with --filter-real/--filter-imaginary")
+                component_frequency_ranges = build_component_frequency_ranges(
+                    parse_frequency_ranges(args.filter_real) if args.filter_real is not None else None,
+                    parse_frequency_ranges(args.filter_imaginary) if args.filter_imaginary is not None else None,
+                )
+                epsilon_tag = f"eps{args.ppm_mask_epsilon:g}".replace(".", "p")
+                estimator_cls = ComponentMaskGGNoiseEstimator
+            estimator_kwargs = {
+                'series': series,
+                'output_dir': args.results_dir,
+                'plot': args.plot,
+                'maxnorm_plot_only': args.maxnorm_plot_only,
+                'plot_maxnorm': args.plot_maxnorm,
+                'metabolites': args.metabolites,
+                'source': args.source,
+                'manufacturer': args.manufacturer,
+                'omega': args.omega,
+                'linewidth': args.linewidth,
+                'maxnorm_plot_linewidth': args.maxnorm_plot_linewidth,
+                'pulse_sequence': args.pulse_sequence,
+                'sample_rate': args.sample_rate,
+                'samples': args.samples,
+                'fitting_method': args.fitting_method,
+                'frequency_ranges': parse_frequency_ranges(args.filter),
+                'freq_analysis_range': parse_frequency_analysis_range(args.freq_analysis_range)
+            }
+            if component_frequency_ranges is not None:
+                estimator_kwargs["component_frequency_ranges"] = component_frequency_ranges
+                estimator_kwargs["component_filter_directory_tag"] = epsilon_tag
+                estimator_kwargs["component_fit_target"] = args.component_fit_target
+                estimator_kwargs["component_min_samples"] = args.component_min_samples
+                if args.plot_mask_reference_overlay:
+                    overlay_linewidth = (
+                        basis_linewidth
+                        if args.ppm_mask_reference_linewidth is None
+                        else args.ppm_mask_reference_linewidth
+                    )
+                    estimator_kwargs["mask_reference_overlay_config"] = {
+                        "enabled": True,
+                        "linewidth": overlay_linewidth,
+                        "concentration": args.ppm_mask_reference_concentration,
+                        "sample_rate": (
+                            args.sample_rate
+                            if args.mask_reference_overlay_sample_rate is None
+                            else args.mask_reference_overlay_sample_rate
+                        ),
+                        "samples": (
+                            args.samples
+                            if args.mask_reference_overlay_samples is None
+                            else args.mask_reference_overlay_samples
+                        ),
+                    }
+            estimator = estimator_cls(**estimator_kwargs)
+            if args.maxnorm_plot_only:
+                print("  Generating max-normalized comparison plots only...")
+                estimator.plot_maxnorm_comparisons()
+            else:
+                print("  Estimating noise per spectrum...")
+                estimator.analyze_spectra_errors()
+                print("  Estimating per frequency noise over spectra...")
+                estimator.analyze_frequency_errors()
 
         except Exception as e:
+            had_errors = True
             print(f"\nError processing series {series}:", file=sys.stderr)
             print(f"Error type: {type(e).__name__}", file=sys.stderr)
-            print(f"Error details: {str(e)}", file=sys.stderr)
+            print(f"Error details: {e!s}", file=sys.stderr)
             print("Traceback:", file=sys.stderr)
             traceback.print_exc(file=sys.stderr)
             print("\nContinuing with next series...", file=sys.stderr)
             continue
+    return int(had_errors)
 
 if __name__ == '__main__':
     # Find base folder
@@ -186,4 +383,4 @@ if __name__ == '__main__':
     if not os.path.isfile(bin_path):
         raise RuntimeError("Cannot find location of estimate_noise.py root folder")
     Cfg.init(bin_path)
-    main()
+    sys.exit(main())

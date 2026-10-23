@@ -447,6 +447,81 @@ python estimate_noise.py E1 \
     --plot
 ```
 
+Only generate the max-normalized simulated-vs-experimental comparison plots with a custom linewidth,
+without running the noise estimation pipeline:
+
+```bash
+python estimate_noise.py E1 \
+    --source fid-a-2d \
+    --linewidth 2.0 \
+    --maxnorm-plot-linewidth 6.0 \
+    --maxnorm-plot-only
+```
+
+`--plot` keeps the original noise diagnostics. Add `--plot-maxnorm` to also generate the
+equal-maximum-concentration comparison during a noise run. Its linewidth is controlled only by
+`--maxnorm-plot-linewidth`; it does not change the simulation used for noise fitting.
+Here, a max-normalized concentration of 1 means the largest concentration in that phantom,
+not a literal concentration of 1 mM. Metabolites absent from the phantom remain absent.
+An optional comparison-plot failure is reported without discarding the noise-estimation results.
+
+### Component-specific noise fitting
+
+Real and imaginary components can use different display-ppm intervals. For example:
+
+```bash
+python estimate_noise.py E3 --source fid-a-2d --linewidth 2.0 \
+    --filter-real=4.7:6.0 --filter-imaginary=6.058:6.224 \
+    --component-fit-target residual --plot
+```
+
+Both per-spectrum and per-frequency fits now respect these filters. Either filter can be omitted;
+that component is skipped rather than fitted over the whole spectrum. Intervals with no measured
+points are also skipped. Use `--component-fit-target experimental` to fit the **scaled experimental
+signal** directly instead of subtracting the simulation. This is not raw scanner amplitude.
+
+`curve_fit` remains the default; request `--fitting-method mcmc` explicitly for MCMC. In component
+mode, `--component-min-samples` defaults to 8 finite samples (minimum allowed: 4). The same limit
+applies to the number of spectra available at each frequency, so small series may have skipped
+per-frequency fits. Constant data, invalid parameters, and failed fits receive explicit reasons.
+A numerically valid fit is not, by itself, evidence of a scientifically reliable noise model.
+
+Spectra without a valid positive NAA reference are recorded as skipped and excluded from the
+frequency pool. Component runs have a configuration fingerprint and a unique run directory,
+including `run_config.json`, so repeated runs do not overwrite earlier results. Frequency JSON
+files include the fit target, filters, run configuration, and component status counts.
+
+To generate candidate noise intervals separately:
+
+```bash
+python estimate_noise.py E3 --source fid-a-2d --linewidth 10.0 \
+    --metabolites Lac Tau MyI Cr GABA Glu Gln NAA \
+    --select-ppm-mask-only --ppm-mask-epsilon 0.01 --plot
+```
+
+Review the real/imaginary acquisition intersections in `global_ppm_mask.json`, then pass the
+chosen display-ppm intervals through the component filter arguments. They are not loaded
+automatically. During manual fitting, `--ppm-mask-epsilon` labels the run; changing it alone
+does not recalculate the filters.
+
+The independent `estimate_benchmark_linewidths.py` script measures experimental linewidths and
+writes CSV/JSON summaries and plots. It does **not** automatically match the noise-estimation
+simulation to each phantom. See [Noise Workflow Notes](NOISE_WORKFLOW_NOTES.md) for the changes
+since the post-merge repair, known limits, and verification commands.
+
+### Regression checks
+
+With the project dependencies and pytest installed, run:
+
+```bash
+MPLBACKEND=Agg python -m pytest -q tests
+```
+
+The unit tests do not need MATLAB. Real E3 checks use cached 2 Hz bases and are skipped when
+the required local data are unavailable; they never launch a new basis simulation.
+The wide-ppm plotting checks also cover single-row, single-column, and ordinary grids in all
+four data modes, including rendering and PNG output.
+
 ## Issues
 
 * If GPyOpt for gpo selection fails with "not positive definite, even with jitter.",

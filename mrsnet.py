@@ -412,6 +412,7 @@ def gen_basis(args):
   """
   # Basis sub-command
   import mrsnet.basis as basis
+  from mrsnet.basis_wide_plot import plot_basis_wide_ppm
   if args.verbose > 0:
     print("# Setting up basis")
   bases = basis.BasisCollection()
@@ -449,6 +450,17 @@ def gen_basis(args):
         fig.set_dpi(Cfg.val['screen_dpi'])
         plt.show(block=True)
       plt.close()
+      wide_fig = plot_basis_wide_ppm(b, data=d)
+      if args.verbose > 0:
+        print(f"Wide PPM Figure {b.name()}")
+      for dpi in Cfg.val['image_dpi']:
+        wide_filename = os.path.join(b.path, b.name()+"-"+d+"-wideppm@"+str(dpi)+".png")
+        if not os.path.exists(wide_filename):
+          wide_fig.savefig(wide_filename, dpi=dpi)
+      if args.verbose > 1:
+        wide_fig.set_dpi(Cfg.val['screen_dpi'])
+        plt.show(block=True)
+      plt.close(wide_fig)
 
 def simulate(args):
   """Generate simulated MRS spectra dataset.
