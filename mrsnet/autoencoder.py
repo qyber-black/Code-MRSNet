@@ -630,13 +630,13 @@ class Autoencoder:
       print("# Evaluating Autoencoder")
     d_score = self.ae.evaluate(d_spectra_in, d_spectra_out, verbose=(verbose > 0)*2)
     if v_data is not None:
-       v_score = self.ae.evaluate(v_spectra_in, v_spectra_out, verbose=(verbose > 0)*2)
+      v_score = self.ae.evaluate(v_spectra_in, v_spectra_out, verbose=(verbose > 0)*2)
     else:
-       v_score = np.array([np.nan,np.nan])
+      v_score = np.array([np.nan,np.nan])
     if verbose > 0:
-       print( "             Train          Validation")
-       print(f"{loss.name.upper():10s}:  {d_score[0]:.12f} {v_score[0]:.12f}")
-       print(f"MAE       :  {d_score[1]:.12f} {v_score[1]:.12f}")
+      print( "             Train          Validation")
+      print(f"{loss.name.upper():10s}:  {d_score[0]:.12f} {v_score[0]:.12f}")
+      print(f"MAE       :  {d_score[1]:.12f} {v_score[1]:.12f}")
     self._save_results(folder, "ae", history.history, d_score, v_score, loss.name, image_dpi, screen_dpi, verbose)
 
     d_res={loss.name.upper():d_score[0],"MAE":d_score[1]}

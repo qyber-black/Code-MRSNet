@@ -2,6 +2,9 @@
 #
 # estimate_benchmark_linewidths.py - Summarize apparent linewidths in benchmark spectra
 #
+# SPDX-FileCopyrightText: Copyright (C) 2026 Zien Ma, PhD student at Cardiff University
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
 # This script is intentionally independent from noise estimation. It loads the same
 # benchmark folders used by estimate_noise.py, reads spectra through Dataset.load_dicoms(),
 # and measures apparent peak FWHM from Spectrum.get_f() output without changing the
@@ -24,6 +27,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from mrsnet import molecules
+from mrsnet.benchmark_data import concentration_source_for
 from mrsnet.cfg import Cfg
 from mrsnet.dataset import Dataset
 
@@ -59,10 +63,12 @@ def ppm_display(ppm_internal):
 
 
 def peaks_for_acquisition(acquisition):
-  """Use NAA and Cr for edit-off, and Cr for the other acquisitions."""
+  """Use NAA and Cr for edit-off and Cr for edit-on (Cr cancels in the difference spectrum)."""
   if acquisition == "edit_off":
     return ("NAA", "Cr")
-  return ("Cr",)
+  if acquisition == "edit_on":
+    return ("Cr",)
+  raise ValueError(f"No linewidth reference peak for acquisition {acquisition}")
 
 
 def preferred_peak_for_acquisition(acquisition, estimates):
@@ -103,6 +109,8 @@ def concentration_metabolites(concentration_file):
   metabolites = set()
   with open(concentration_file, encoding="utf-8") as f:
     concentrations = json.load(f)
+  if os.path.basename(concentration_file) == "info.json":
+    concentrations = concentrations.get("concentrations", {})
   for spectrum_concentrations in concentrations.values():
     for name in spectrum_concentrations:
       try:
@@ -149,7 +157,12 @@ def estimate_peak_linewidth(
   max_linewidth_hz,
   max_peak_drift_ppm,
 ):
-  """Measure baseline-corrected magnitude FWHM around a named target peak."""
+  """Measure baseline-corrected magnitude FWHM around a named target peak.
+
+  This is the width of the magnitude spectrum. For a Lorentzian line it is
+  sqrt(3) times the absorption-mode FWHM, which is what the simulator linewidth
+  sets; fwhm_hz_lorentzian_absorption gives that conversion.
+  """
   result = {
     "peak": peak_name,
     "target_ppm_internal": float(target_ppm),
@@ -162,6 +175,7 @@ def estimate_peak_linewidth(
     "half_height": None,
     "fwhm_ppm": None,
     "fwhm_hz": None,
+    "fwhm_hz_lorentzian_absorption": None,
     "snr": None,
     "status": "failed",
     "flags": [],
@@ -251,6 +265,7 @@ def estimate_peak_linewidth(
   fwhm_hz = fwhm_ppm * float(omega)
   result["fwhm_ppm"] = float(fwhm_ppm)
   result["fwhm_hz"] = float(fwhm_hz)
+  result["fwhm_hz_lorentzian_absorption"] = float(fwhm_hz) / np.sqrt(3.0)
 
   if fwhm_hz < min_linewidth_hz:
     result["flags"].append("linewidth_too_small")
@@ -283,6 +298,7 @@ def estimate_spectrum_linewidth(spectrum, linewidth_method, min_snr, max_peaks, 
     "half_height": None,
     "fwhm_ppm": None,
     "fwhm_hz": None,
+    "fwhm_hz_lorentzian_absorption": None,
     "snr": None,
     "status": "failed",
     "flags": [f"repo_method:{repo_method}"],
@@ -477,11 +493,12 @@ def process_series(
 ):
   """Load supported variants and collect individual and preferred peak measurements."""
   series_dir = os.path.join(benchmark_dir, series)
-  concentration_file = os.path.join(series_dir, "concentrations.json")
   if not os.path.isdir(series_dir):
     raise ValueError(f"Series folder not found: {series_dir}")
-  if not os.path.isfile(concentration_file):
-    raise ValueError(f"Concentrations file not found: {concentration_file}")
+  # info.json of the series, or concentrations.json in older benchmark data.
+  concentration_file = concentration_source_for(series_dir)
+  if concentration_file is None:
+    raise ValueError(f"Concentrations not found for {series_dir}")
 
   metabolites = concentration_metabolites(concentration_file)
   variants = available_variants(series_dir)
@@ -667,15 +684,15 @@ def main():
   )
   parser.add_argument(
     "--output-dir",
-    default=os.path.join("data", "noise-estimation", "benchmark_linewidths"),
+    default=os.path.join(os.path.dirname(os.path.realpath(__file__)), "data", "noise-estimation", "benchmark_linewidths"),
     help="Directory for linewidth CSV/JSON/plot outputs.",
   )
   parser.add_argument(
     "--acquisitions",
     nargs="+",
-    choices=["edit_off", "edit_on", "difference"],
+    choices=["edit_off", "edit_on"],
     default=list(DEFAULT_ACQUISITIONS),
-    help="Acquisitions to measure. Defaults to edit_off edit_on.",
+    help="Acquisitions to measure (Cr cancels in the difference spectrum). Defaults to edit_off edit_on.",
   )
   parser.add_argument(
     "--linewidth-method",
@@ -796,6 +813,7 @@ def main():
     "half_height",
     "fwhm_ppm",
     "fwhm_hz",
+    "fwhm_hz_lorentzian_absorption",
     "snr",
     "status",
     "flags",

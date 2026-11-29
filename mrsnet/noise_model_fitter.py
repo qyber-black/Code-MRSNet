@@ -1,15 +1,10 @@
-# mrsnetnoise_model_fitter.py - Class for fitting noise models to MEGAPRESS spectra
+# mrsnet/noise_model_fitter.py - Class for fitting noise models to MEGAPRESS spectra
 #
-# This module defines the NoiseModelFitter class, which fits generalized Gaussian distributions
-# to the differences between experimental and simulated MEGAPRESS spectra. It supports two fitting methods:
-# - curve_fit: Traditional least-squares fitting using scipy.optimize.curve_fit
-# - mcmc: Markov Chain Monte Carlo fitting using emcee, providing more robust parameter estimation
-#         and uncertainty quantification
-#
-# The NoiseModelFitter class:
-# - Generates generalized Gaussian distributions
-# - Fits distributions to error data using curve fitting or MCMC
-# - Provides goodness of fit metrics and parameter uncertainties
+# This module defines the GGNoiseModelFitter class, which fits generalised Gaussian distributions
+# to the differences between experimental and simulated MEGAPRESS spectra. It supports three methods:
+# - mle: maximum likelihood (the default)
+# - curve_fit: bounded least-squares fit of the density to a histogram of the data
+# - mcmc: posterior median and spread from Markov chain Monte Carlo sampling (emcee)
 #
 # SPDX-FileCopyrightText: Copyright (C) 2025 Frank C Langbein <frank@langbein.org>
 # SPDX-FileCopyrightText: Copyright (C) 2025 Oktay Karakus
@@ -17,238 +12,167 @@
 # SPDX-FileCopyrightText: Copyright (C) 2025 S Shermer <lw1660@gmail.com>, Swansea University
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+"""Fit generalised Gaussian distributions to noise samples.
+
+The density is shape / (2 scale Gamma(1/shape)) exp(-(|x - location| / scale)^shape),
+as scipy.stats.gennorm. All methods keep the scale positive and the shape in
+[SHAPE_MIN, SHAPE_MAX], and return a dict with location, scale, shape, the
+goodness of fit of the density against a histogram of the data (r_squared,
+mae_error_dist) and the method used.
+"""
+
 import numpy as np
 from scipy import special
-from scipy.optimize import curve_fit
+from scipy.optimize import curve_fit, minimize
 
-# Class to fit noise models to MEGAPRESS spectra
+SHAPE_MIN = 0.1
+SHAPE_MAX = 10.0
+SCALE_MIN = 1e-12
+METHODS = ('mle', 'curve_fit', 'mcmc')
+
+
 class GGNoiseModelFitter:
-    def __init__(self, fitting_method='curve_fit'):
-        self.fitting_method = fitting_method
+  """Fit a generalised Gaussian distribution to samples."""
 
-    # Generate a generalized Gaussian distribution
-    def gen_gaussian(self, x, loc, scale, shape):
-        # Safety checks for parameters
-        if scale <= 0:
-            scale = 1e-10  # Prevent division by zero
+  def __init__(self, fitting_method='mle', min_samples=4):
+    """Set the fitting method (see METHODS) and the minimum number of finite samples."""
+    if fitting_method not in METHODS:
+      raise ValueError(f"Unknown fitting method {fitting_method}; use one of {METHODS}")
+    self.fitting_method = fitting_method
+    self.min_samples = min_samples
 
-        # Compute z with clipping to avoid numerical issues
-        z = np.abs(x - loc) / scale
+  @staticmethod
+  def gen_gaussian(x, loc, scale, shape):
+    """Evaluate the generalised Gaussian density at x."""
+    scale = max(float(scale), SCALE_MIN)
+    shape = float(np.clip(shape, SHAPE_MIN, SHAPE_MAX))
+    z = np.abs(np.asarray(x, dtype=np.float64) - loc) / scale
+    log_norm = np.log(shape) - np.log(2.0 * scale) - special.gammaln(1.0 / shape)
+    with np.errstate(over='ignore', under='ignore'):
+      return np.exp(log_norm - z ** shape)
 
-        # Clip z to avoid numerical issues in power calculation
-        z = np.clip(z, 0, 1e10)
+  def fit(self, errors):
+    """Fit the samples with the configured method."""
+    if self.fitting_method == 'mcmc':
+      return self.fit_generalized_gaussian_mcmc(errors)
+    if self.fitting_method == 'curve_fit':
+      return self.fit_generalized_gaussian_curve_fit(errors)
+    return self.fit_generalized_gaussian_mle(errors)
 
-        # Compute gamma term safely
-        try:
-            gamma_term = special.gamma(1/shape)
-            if not np.isfinite(gamma_term) or gamma_term <= 0:
-                gamma_term = 1e-10  # Fallback for numerical issues
-        except:
-            gamma_term = 1e-10
+  def _samples(self, errors):
+    x = np.asarray(errors, dtype=np.float64).ravel()
+    x = x[np.isfinite(x)]
+    if len(x) < self.min_samples:
+      raise ValueError(f"Too few finite samples to fit a generalised Gaussian ({len(x)} < {self.min_samples})")
+    if np.ptp(x) == 0:
+      raise ValueError("Samples are constant; no generalised Gaussian can be fitted")
+    return x
 
-        # Compute PDF with numerical safeguards
-        norm_const = shape / (2 * scale * gamma_term)
+  @staticmethod
+  def _initial(x):
+    loc = float(np.median(x))
+    q25, q75 = np.percentile(x, [25, 75])
+    scale = (q75 - q25) / (2 * 0.6745)  # robust estimate of the standard deviation
+    if scale <= SCALE_MIN:
+      scale = max(float(np.std(x)), 1e-6)
+    return loc, float(scale), 2.0
 
-        # Use errstate to suppress warnings during calculation
-        with np.errstate(over='ignore', invalid='ignore'):
-            # For very large shape values, use a Gaussian approximation
-            if shape > 50:  # Arbitrary threshold where numerical issues often occur
-                exp_term = np.exp(-(z**2))  # Normal distribution as fallback
-            else:
-                exp_term = np.exp(-(z**shape))
+  def _result(self, x, loc, scale, shape, method, **extra):
+    hist, bins = np.histogram(x, bins='auto', density=True)
+    centres = (bins[:-1] + bins[1:]) / 2
+    y_fit = self.gen_gaussian(centres, loc, scale, shape)
+    ss_res = float(np.sum((hist - y_fit) ** 2))
+    ss_tot = float(np.sum((hist - np.mean(hist)) ** 2))
+    return {
+      "location": float(loc),
+      "scale": float(scale),
+      "shape": float(shape),
+      "r_squared": 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0,
+      "mae_error_dist": float(np.mean(np.abs(hist - y_fit))),
+      "n_samples": int(len(x)),
+      "method": method,
+      **extra,
+    }
 
-        # Replace any NaNs or Infinities with zeros
-        result = norm_const * np.nan_to_num(exp_term)
+  @staticmethod
+  def _neg_log_likelihood(theta, x):
+    loc, log_scale, shape = theta
+    scale = np.exp(log_scale)
+    z = np.abs(x - loc) / scale
+    with np.errstate(over='ignore'):
+      return len(x) * (np.log(2.0) + log_scale + special.gammaln(1.0 / shape) - np.log(shape)) + np.sum(z ** shape)
 
-        return result
+  def fit_generalized_gaussian_mle(self, errors):
+    """Maximum-likelihood fit (bounded shape; Nelder-Mead refinement as the likelihood is not smooth in loc)."""
+    x = self._samples(errors)
+    loc0, scale0, shape0 = self._initial(x)
+    # The scale cannot exceed the spread of the data by orders of magnitude
+    bounds = [(None, None), (np.log(SCALE_MIN), np.log(1e3 * np.ptp(x))), (SHAPE_MIN, SHAPE_MAX)]
+    best = None
+    for theta0 in ([loc0, np.log(scale0), shape0], [loc0, np.log(scale0), 1.0]):
+      for method in ('L-BFGS-B', 'Nelder-Mead'):
+        res = minimize(self._neg_log_likelihood, theta0, args=(x,), method=method, bounds=bounds,
+                       options={'maxiter': 5000})
+        if np.isfinite(res.fun) and (best is None or res.fun < best.fun):
+          best = res
+        theta0 = res.x if np.all(np.isfinite(res.x)) else theta0
+    if best is None:
+      raise RuntimeError("Maximum-likelihood fit of the generalised Gaussian failed")
+    loc, log_scale, shape = best.x
+    return self._result(x, loc, np.exp(log_scale), shape, "mle", log_likelihood=float(-best.fun))
 
-    # Fit a generalized Gaussian distribution using curve fitting
-    def fit_generalized_gaussian_curve_fit(self, errors):
-        try:
-            # Flatten the error array and remove any NaN values
-            errors_flat = errors.flatten()
-            errors_flat = errors_flat[~np.isnan(errors_flat)]
+  def fit_generalized_gaussian_curve_fit(self, errors):
+    """Bounded least-squares fit of the density to a histogram of the samples."""
+    x = self._samples(errors)
+    loc0, scale0, shape0 = self._initial(x)
+    hist, bins = np.histogram(x, bins='auto', density=True)
+    centres = (bins[:-1] + bins[1:]) / 2
+    last = None
+    for method in ('trf', 'dogbox'):
+      try:
+        params, _ = curve_fit(self.gen_gaussian, centres, hist, p0=[loc0, scale0, shape0],
+                              bounds=([-np.inf, SCALE_MIN, SHAPE_MIN], [np.inf, np.inf, SHAPE_MAX]),
+                              maxfev=20000, method=method)
+        return self._result(x, *params, "curve_fit_" + method)
+      except (RuntimeError, ValueError) as e:
+        last = e
+    raise RuntimeError(f"Least-squares fit of the generalised Gaussian failed: {last}")
 
-            if len(errors_flat) == 0:
-                print("Warning: No valid error data to fit")
-                return None
+  def fit_generalized_gaussian_mcmc(self, errors, nwalkers=32, steps=3000, burn_in=1000):
+    """Posterior median of the parameters (flat priors within the bounds), started from the ML fit."""
+    try:
+      import emcee
+    except ImportError as e:
+      raise ImportError("The mcmc fitting method needs the emcee package") from e
+    x = self._samples(errors)
+    start = self.fit_generalized_gaussian_mle(x)
 
-            # Initial parameter guesses - make more robust
-            loc_init = np.median(errors_flat)
-            # Use more robust scale estimation using interquartile range
-            q25, q75 = np.percentile(errors_flat, [25, 75])
-            scale_init = (q75 - q25) / (2 * 0.6745)  # IQR divided by 2*0.6745 is robust estimator for std
-            # Ensure it's not too small to avoid numerical issues
-            scale_init = max(scale_init, 1e-6)
-            shape_init = 2.0  # Start with normal distribution shape
+    def log_probability(theta):
+      loc, log_scale, shape = theta
+      if not (SHAPE_MIN <= shape <= SHAPE_MAX) or log_scale < np.log(SCALE_MIN):
+        return -np.inf
+      v = -self._neg_log_likelihood(theta, x)
+      return v if np.isfinite(v) else -np.inf
 
-            # Create data points for fitting
-            hist, bins = np.histogram(errors_flat, bins='auto', density=True)
-            x_data = (bins[:-1] + bins[1:]) / 2
-            y_data = hist
-
-            # Try multiple fitting methods in order
-            methods = ['trf', 'lm', 'dogbox']
-            success = False
-            method = methods[0]  # Default method in case none succeed
-
-            for method in methods:
-                try:
-                    if method == 'lm':  # Levenberg-Marquardt doesn't support bounds
-                        params, cov = curve_fit(
-                            self.gen_gaussian,
-                            x_data,
-                            y_data,
-                            p0=[loc_init, scale_init, shape_init],
-                            maxfev=20000,  # Increased max evaluations
-                            method=method
-                        )
-                    else:
-                        params, cov = curve_fit(
-                            self.gen_gaussian,
-                            x_data,
-                            y_data,
-                            p0=[loc_init, scale_init, shape_init],
-                            bounds=([-np.inf, 1e-10, 0.1], [np.inf, np.inf, 10.0]),
-                            maxfev=20000,  # Increased max evaluations
-                            method=method
-                        )
-
-                    # If we get here, the fit was successful
-                    success = True
-                    break
-
-                except RuntimeError as e:
-                    if method == methods[-1]:  # If this is the last method to try
-                        # Fall back to MCMC if available
-                        try:
-                            return self.fit_generalized_gaussian_mcmc(errors)
-                        except Exception as mcmc_e:
-                            print(f"All methods, including fallback MCMC failed: {mcmc_e}")
-                            print(f"Error data stats: min={np.min(errors_flat):.2e}, max={np.max(errors_flat):.2e}, "
-                                  f"mean={np.mean(errors_flat):.2e}, median={np.median(errors_flat):.2e}, "
-                                  f"std={np.std(errors_flat):.2e}")
-                            print(f"Initial parameter guesses: loc={loc_init:.2e}, scale={scale_init:.2e}, shape={shape_init:.2f}")
-                            raise RuntimeError(f"All fitting methods failed. Last error: {e}")
-                    continue  # Try next method
-
-            if not success:
-                raise RuntimeError("All fitting methods failed")
-
-            # Calculate goodness of fit (R-squared)
-            y_fit = self.gen_gaussian(x_data, *params)
-            ss_res = np.sum((y_data - y_fit) ** 2)
-            ss_tot = np.sum((y_data - np.mean(y_data)) ** 2)
-            r_squared = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0
-
-            # Calculate MAE between fitted distribution and histogram
-            mae_dist = np.mean(np.abs(y_data - y_fit))
-
-            return {
-                "location": float(params[0]),
-                "scale": float(params[1]),
-                "shape": float(params[2]),
-                "r_squared": float(r_squared),
-                "mae_error_dist": float(mae_dist),
-                "method": method
-            }
-
-        except Exception as e:
-            print(f"Error in fit_generalized_gaussian_curve_fit:")
-            print(f"Error type: {type(e).__name__}")
-            print(f"Error details: {str(e)}")
-            raise
-
-    # Fit a generalized Gaussian distribution using MCMC
-    def fit_generalized_gaussian_mcmc(self, errors):
-        try:
-            import emcee
-
-            errors_flat = errors.flatten()
-            errors_flat = errors_flat[~np.isnan(errors_flat)]
-
-            loc_init = np.median(errors_flat)
-            scale_init = np.abs(np.percentile(errors_flat, 84) - np.percentile(errors_flat, 16)) / 2
-            shape_init = 2.0
-
-            def log_probability(theta):
-                loc, scale, shape = theta
-
-                if not (0.1 <= shape <= 10.0):
-                    return -np.inf
-                if scale <= 1e-10:
-                    return -np.inf
-
-                try:
-                    gamma_term = special.gamma(1/shape)
-                    if gamma_term <= 1e-10:
-                        return -np.inf
-
-                    z = np.abs(errors_flat - loc) / scale
-                    if np.any(z > 1e10):
-                        return -np.inf
-
-                    log_norm = np.log(shape) - np.log(2 * scale) - np.log(gamma_term)
-                    log_likelihood = np.sum(log_norm - z**shape)
-
-                    if not np.isfinite(log_likelihood):
-                        return -np.inf
-
-                    return log_likelihood
-
-                except (RuntimeWarning, FloatingPointError):
-                    return -np.inf
-
-            ndim = 3
-            nwalkers = 32
-
-            pos = np.array([loc_init, scale_init, shape_init])
-            pos = pos + 1e-4 * np.random.randn(nwalkers, ndim)
-
-            sampler = emcee.EnsembleSampler(nwalkers, ndim, log_probability)
-            sampler.run_mcmc(pos, 1000, progress=False)
-
-            chains = sampler.get_chain()
-            flat_chains = chains[500:, :, :].reshape(-1, ndim)
-
-            loc_fit = np.median(flat_chains[:, 0])
-            scale_fit = np.median(flat_chains[:, 1])
-            shape_fit = np.median(flat_chains[:, 2])
-
-            hist, bins = np.histogram(errors_flat, bins='auto', density=True)
-            x_data = (bins[:-1] + bins[1:]) / 2
-            y_data = hist
-
-            y_fit = self.gen_gaussian(x_data, loc_fit, scale_fit, shape_fit)
-
-            ss_res = np.sum((y_data - y_fit) ** 2)
-            ss_tot = np.sum((y_data - np.mean(y_data)) ** 2)
-            r_squared = 1 - (ss_res / ss_tot)
-
-            mae_dist = np.mean(np.abs(y_data - y_fit))
-
-            percentiles = np.percentile(flat_chains, [16, 84], axis=0)
-            uncertainties = {
-                "location": float(percentiles[1, 0] - percentiles[0, 0]) / 2,
-                "scale": float(percentiles[1, 1] - percentiles[0, 1]) / 2,
-                "shape": float(percentiles[1, 2] - percentiles[0, 2]) / 2
-            }
-
-            return {
-                "location": float(loc_fit),
-                "scale": float(scale_fit),
-                "shape": float(shape_fit),
-                "r_squared": float(r_squared),
-                "mae_error_dist": float(mae_dist),
-                "uncertainties": uncertainties,
-                "method": "mcmc"
-            }
-
-        except ImportError:
-            print("Warning: emcee package not found. Falling back to curve_fit method.")
-            return self.fit_generalized_gaussian_curve_fit(errors)
-        except Exception as e:
-            print(f"Error in fit_generalized_gaussian_mcmc:")
-            print(f"Error type: {type(e).__name__}")
-            print(f"Error details: {str(e)}")
-            raise
+    theta0 = np.array([start["location"], np.log(start["scale"]), start["shape"]])
+    spread = np.array([0.01 * start["scale"], 0.01, 0.01])
+    pos = theta0 + spread * np.random.randn(nwalkers, 3)
+    pos[:, 2] = np.clip(pos[:, 2], SHAPE_MIN, SHAPE_MAX)
+    sampler = emcee.EnsembleSampler(nwalkers, 3, log_probability)
+    sampler.run_mcmc(pos, steps, progress=False)
+    chain = sampler.get_chain(discard=burn_in, flat=True)
+    chain[:, 1] = np.exp(chain[:, 1])
+    loc, scale, shape = np.median(chain, axis=0)
+    lo, hi = np.percentile(chain, [16, 84], axis=0)
+    try:
+      tau = float(np.max(sampler.get_autocorr_time(discard=burn_in, tol=0)))
+    except Exception:
+      tau = float('nan')
+    converged = bool(np.isfinite(tau) and (steps - burn_in) > 50 * tau)
+    if not converged:
+      print(f"Warning: MCMC chain may not have converged (autocorrelation time {tau:.1f}, "
+            f"{steps - burn_in} steps after burn-in)")
+    return self._result(x, loc, scale, shape, "mcmc",
+                        uncertainties={"location": float(hi[0] - lo[0]) / 2, "scale": float(hi[1] - lo[1]) / 2,
+                                       "shape": float(hi[2] - lo[2]) / 2},
+                        autocorrelation_time=tau, converged=converged)

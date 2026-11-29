@@ -96,6 +96,16 @@ def convert_names(molecules, shorten=False):
     new_names.append(new_name)
   return new_names
 
+# Spin-system variants of a metabolite (simulated from MRSNet-spinSystems.mat) and the metabolite they stand for.
+VARIANTS = {'xCr1': 'Cr', 'xGABA1': 'GABA', 'xGABA2': 'GABA', 'xGABA3': 'GABA', 'xGABA4': 'GABA',
+            'xGABA5': 'GABA', 'xGABA6': 'GABA', 'xGlu1': 'Glu', 'xGlu2': 'Glu', 'xGln1': 'Gln', 'xGln2': 'Gln',
+            'xNAA1': 'NAA'}
+
+def standard_variant_name(name):
+  """Return the short name of the metabolite a name stands for (xGABA1 -> GABA, GABA -> GABA)."""
+  short = short_name(name)
+  return VARIANTS.get(short, short)
+
 def short_name(names):
   """Get standard short molecule name(s).
 

@@ -68,6 +68,7 @@ for ii=1:length(metabolites)
 
       %Load spin systems
       load spinSystems
+      load('MRSNet-spinSystems.mat');   % MRSNet spin-system variants (sysx...)
       sys=eval(['sys' spinSys]);
 
       %This is the step where the editing pulse waveform (initially a pulse with

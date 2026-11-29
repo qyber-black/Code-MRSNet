@@ -918,23 +918,19 @@ python mrsnet.py sim2real --source fid-a-2d --manufacturer siemens \
 ## Dependencies
 
 - Python 3.12+ (tested with Python 3.13)
-- TensorFlow 2.20
-- NumPy 2.3.3
-- SciPy 1.16.1
-- Matplotlib 3.10
-- Seaborn 0.13.2
-- joblib 1.4.2
-- tqdm 4.66.4
-- sobol_seq 0.2.0
-- Optuna 4.5.0 (used for GPO fallback)
-- pydicom 2.4.4
-- pygad 3.3.1 (for GA selection)
-- lmfit 1.3.2
-- pyfftw 0.15.0 (optional; enables FFTW usage if configured)
-- scikit-learn 1.7.2 (may be pulled indirectly; not used directly in core)
-- torch 2.8.0 (optional; improves Optuna GPSampler)
+- TensorFlow 2.21 (Keras 3)
+- NumPy 2.5, SciPy 1.18, pandas 3.1, Matplotlib 3.11, Seaborn 0.13
+- joblib, tqdm, threadpoolctl, sobol_seq, colorama, screeninfo
+- pydicom 3.0 (DICOM spectra)
+- lmfit 1.3 (linewidth fits), emcee 3.1 (MCMC noise fits)
+- Optuna 5.1 (GPO model selection) with torch 2.8 for its Gaussian-process sampler
+- pygad 3.9 (GA model selection)
+- pydot (model diagrams; needs the graphviz programs)
+- pyfftw 0.15 (optional; enables FFTW usage if configured)
 - GPy and GPyOpt (optional; commented out in requirements.txt)
 - PyGamma (optional; commented out in requirements.txt)
+
+See `requirements.txt` for the exact versions.
 
 ## License
 

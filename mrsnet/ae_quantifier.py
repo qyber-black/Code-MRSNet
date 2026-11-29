@@ -102,6 +102,19 @@ def _dense_layer(m,units, activation, dropout, name=None):
   return x
 
 @register_keras_serializable(package="mrsnet", name="FCAutoEncQuant")
+def adaptive_huber_loss(y_true, y_pred, base_delta=1.0):
+  """Huber loss whose threshold and weight shrink with the error, 1 / (1 + |error|).
+
+  Defined at module level so that a model compiled with it can be reloaded (see load).
+  """
+  error = y_true - y_pred
+  abs_error = tf.abs(error)
+  delta = base_delta / (1.0 + abs_error)
+  weights = 1.0 / (1.0 + abs_error)
+  loss = tf.where(abs_error <= delta, 0.5 * tf.square(error), delta * (abs_error - 0.5 * delta))
+  return tf.reduce_mean(weights * loss)
+
+
 class FCAutoEncQuant(Model):
   """Fully connected autoencoder-quantifier model.
 
@@ -248,6 +261,7 @@ class AutoencoderQuantifier:
       if p[1] == "fc":
         # Convert trained autoencoder to trainable quantifier
         # caeq_fc_[LIN]_[LOUT]_[ACT]_[ACT-LAST]_[DO]_[UNITS]_[LAYERS]_[ACT]_[ACT-LAST]_[DP]
+        # Optional trailing tokens are experiment tags used only to separate result folders.
         lin = int(p[2])
         lout = int(p[3])
         activation = p[4]
@@ -264,62 +278,49 @@ class AutoencoderQuantifier:
     else:
       raise RuntimeError(f"Unknown architecture: {self.model}")
 
-  def adaptive_huber_loss(self, y_true, y_pred, base_delta=1.0):
-      noise_level = tf.abs(y_true - y_pred)
-      delta = base_delta / (1 + noise_level)
-      weights = 1.0 / (1.0 + noise_level)
-      error = y_true - y_pred
-      is_small_error = tf.abs(error) <= delta
-
-      squared_loss = 0.5 * tf.square(error)
-      linear_loss = delta * (tf.abs(error) - 0.5 * delta)
-      loss = tf.where(is_small_error, squared_loss, linear_loss)
-
-      return tf.reduce_mean(weights * loss)
-
   def train(self, d_data, v_data, epochs, batch_size, folder, verbose=0,
             image_dpi=[300], screen_dpi=96, train_dataset_name=""):
-      """Train the autoencoder-quantifier model.
+    """Train the autoencoder-quantifier model.
 
-      Parameters
-      ----------
-          d_data (list): Training data [spectra_in, spectra_out, concentrations]
-          v_data (list, optional): Validation data [spectra_in, spectra_out, concentrations]
-          epochs (int): Number of training epochs
-          batch_size (int): Batch size for training
-          folder (str): Output folder for results
-          verbose (int, optional): Verbosity level. Defaults to 0
-          image_dpi (list, optional): Image DPI settings. Defaults to [300]
-          screen_dpi (int, optional): Screen DPI setting. Defaults to 96
-          train_dataset_name (str, optional): Name of training dataset. Defaults to ""
+    Parameters
+    ----------
+        d_data (list): Training data [spectra_in, spectra_out, concentrations]
+        v_data (list, optional): Validation data [spectra_in, spectra_out, concentrations]
+        epochs (int): Number of training epochs
+        batch_size (int): Batch size for training
+        folder (str): Output folder for results
+        verbose (int, optional): Verbosity level. Defaults to 0
+        image_dpi (list, optional): Image DPI settings. Defaults to [300]
+        screen_dpi (int, optional): Screen DPI setting. Defaults to 96
+        train_dataset_name (str, optional): Name of training dataset. Defaults to ""
 
-      Returns
-      -------
-          tuple: (train_results, validation_results)
-      """
-      devices = tf.config.list_logical_devices("GPU")
-      if len(devices) < 1:
-        print("**WARNING, we do not have a GPU for Tensorflow!**")
-        devices = []
-      else:
-        devices = [devices[l].name for l in range(0, len(devices))]
-        if verbose > 0:
-          print(f"GPU Devices: {devices}")
-      if len(d_data) != 3:
-        raise RuntimeError("d_data argument must be a list [spectra_in,spectra_out,conc]")
-      if v_data is not None and len(v_data) != 3:
-        raise RuntimeError("v_data argument must be a list [spectra_in,spectra_out,conc]")
+    Returns
+    -------
+        tuple: (train_results, validation_results)
+    """
+    devices = tf.config.list_logical_devices("GPU")
+    if len(devices) < 1:
+      print("**WARNING, we do not have a GPU for Tensorflow!**")
+      devices = []
+    else:
+      devices = [devices[l].name for l in range(0, len(devices))]
+      if verbose > 0:
+        print(f"GPU Devices: {devices}")
+    if len(d_data) != 3:
+      raise RuntimeError("d_data argument must be a list [spectra_in,spectra_out,conc]")
+    if v_data is not None and len(v_data) != 3:
+      raise RuntimeError("v_data argument must be a list [spectra_in,spectra_out,conc]")
 
-      if len(train_dataset_name) > 0:
-        self.train_dataset_name = train_dataset_name
+    if len(train_dataset_name) > 0:
+      self.train_dataset_name = train_dataset_name
 
-      if not os.path.isdir(folder):
-        os.makedirs(folder)
+    if not os.path.isdir(folder):
+      os.makedirs(folder)
 
-      if self.model[0:4] == "caeq":
-        return self._train_caeq(d_data, v_data, epochs, batch_size, folder, verbose,
-                                image_dpi, screen_dpi, train_dataset_name, devices)
-      raise RuntimeError(f"Unknown autoencoder model {self.model}")
+    if self.model[0:4] == "caeq":
+      return self._train_caeq(d_data, v_data, epochs, batch_size, folder, verbose,
+                              image_dpi, screen_dpi, train_dataset_name, devices)
+    raise RuntimeError(f"Unknown autoencoder model {self.model}")
 
   def _train_caeq(self, d_data, v_data, epochs, batch_size, folder, verbose,
                   image_dpi, screen_dpi, train_dataset_name, devices):
@@ -398,8 +399,7 @@ class AutoencoderQuantifier:
 
     learning_rate = Cfg.val['base_learning_rate'] * batch_size / 16.0
     loss_huber = keras.losses.Huber(name='huber_loss')
-    use_adaptive_huber = Cfg.val.get('use_adaptive_huber', False)
-    loss_aeq = self.adaptive_huber_loss if use_adaptive_huber else loss_huber
+    loss_aeq = adaptive_huber_loss if Cfg.val['use_adaptive_huber'] else loss_huber
 
     if len(devices) > 1:
       # Multi-GPU training
@@ -735,6 +735,7 @@ class AutoencoderQuantifier:
           'norm': self.norm,
           'train_dataset_name': self.train_dataset_name,
           'output': self.output,
+          'cfg_overrides': getattr(Cfg, 'overrides', {}),
           'seed': getattr(self, 'seed', None),
           'shuffle_seed': getattr(self, 'shuffle_seed', None),
           'trainable_params': trainable_params,
@@ -756,7 +757,7 @@ class AutoencoderQuantifier:
         AutoencoderQuantifier: Loaded model instance
     """
     with open(os.path.join(path, "mrsnet.json")) as f:
-        data = json.load(f)
+      data = json.load(f)
 
     # Construct wrapper object with stored metadata
     model = AutoencoderQuantifier(
@@ -774,20 +775,20 @@ class AutoencoderQuantifier:
     # cudaSetDevice / OOM failures when loading large models. This keeps
     # GPU enabled but avoids grabbing all memory up front.
     try:
-        gpus = tf.config.list_physical_devices("GPU")
-        for gpu in gpus:
-            try:
-                tf.config.experimental.set_memory_growth(gpu, True)
-            except Exception:
-                # If memory growth is already set or unsupported, ignore and continue.
-                pass
+      gpus = tf.config.list_physical_devices("GPU")
+      for gpu in gpus:
+        try:
+          tf.config.experimental.set_memory_growth(gpu, True)
+        except Exception:
+          # If memory growth is already set or unsupported, ignore and continue.
+          pass
     except Exception:
-        # If querying GPUs fails, fall back silently – load_model below will decide.
-        pass
+      # If querying GPUs fails, fall back silently – load_model below will decide.
+      pass
 
     model.caeq = load_model(
         os.path.join(path, "model.keras"),
-        custom_objects={"FCAutoEncQuant": FCAutoEncQuant},
+        custom_objects={"FCAutoEncQuant": FCAutoEncQuant, "adaptive_huber_loss": adaptive_huber_loss},
         safe_mode=False,
     )
     return model

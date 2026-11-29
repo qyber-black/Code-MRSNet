@@ -20,6 +20,33 @@ Quantification from Edited Magnetic Resonance Spectra With Convolutional Neural
 Network**. Preprint, 2019. [arXiv:1909.03836](https://arxiv.org/abs/1909.03836)
 <https://langbein.org/mrsnet-paper/>
 
+## Normalisation and distributed models
+
+Spectral amplitudes share one scaling factor across acquisitions: the maximum
+absolute OFF amplitude when OFF is present, otherwise the maximum across all
+requested acquisitions. OFF and ON are not independently rescaled.
+
+Model targets use the configured none, sum or max normalisation. Evaluation
+normalisation is separate and configurable; with max normalisation, truth and
+predictions are each divided by their own maximum over the quantified
+metabolites. Finite negative predictions are retained; non-finite values and
+non-positive normalisation denominators raise errors. Such errors measure
+relative composition, not concentrations in mM.
+
+The distributed models in `data/model-dist` are indexed in
+`data/model-dist/paper-model-registry/model_registry.json`. Checkpoints follow
+the standard model/configuration/dataset/trainer paths.
+
+## Analysis modules
+
+These library modules can be used without the command-line interface:
+
+* `mrsnet.magnitude.magnitude_descriptors` measures paired magnitude arrays
+  using supplied ppm coordinates, metabolite windows and baseline exclusions.
+  It preserves shared OFF scaling across acquisitions and does not use phase.
+* `mrsnet.linewidth.fit_basis_linewidth` fits an effective linewidth and
+  frequency shift to a fixed-composition FID and an observed magnitude.
+
 ## Getting Started
 
 ### Prerequisites
@@ -36,8 +63,11 @@ Network**. Preprint, 2019. [arXiv:1909.03836](https://arxiv.org/abs/1909.03836)
   issues.
   * [Tensorflow](https://www.tensorflow.org/) as machine learning library. In particular
     for training, but also for quantification, a GPU (with tensorflow support) is strongly
-    recommended, with [cudnn](https://developer.nvidia.com/cudnn). Version 2.20 is
+    recommended, with [cudnn](https://developer.nvidia.com/cudnn). Version 2.21 is
     currently supported and tested.
+  * Model selection with Optuna's Gaussian-process sampler needs PyTorch; without it,
+    selection falls back to Optuna's TPE sampler.
+  * Model diagrams (written during training) need the graphviz programs (`dot`).
   * For scipy/numpy you may need to install lapack and blas libraries for your
     system. By default we use numpy's fft, but you can also use fftw3 for the
     Fourier transform functions via pyfftw (see the `npfft_module` config
@@ -151,7 +181,7 @@ The additional git submodules containing the data are
 
 * [Data - MRS - MEGAPRESS Spectra](https://qyber.black/mrs/data-megapress-spectra) -
   Swansea benchmark phantom datasets collected at Swansea University's 3T Siemens scanner (in `data/benchmark`);
-* [Data - MRSNet - Models - Dist](https://qyber.black/mrs/results-mrsnet-models-dist) -
+* [Results - MRSNet - Models](https://qyber.black/mrs/results-mrsnet-models) -
   Best performing trained models for MRSNet (in `data/model-dist`);
 * [Data - MRSNet - Basis Spectra - Dist](https://qyber.black/mrs/data-mrsnet-basis) -
   Standard basis sets used for MEGAPRESS simulation (in `data/basis-dist`).
@@ -170,11 +200,11 @@ publications, etc. that you can also use for your own analysis:
   path to the model search path in `cfg.json` or `mrsnet.json`. Note that this is a very
   large repository. It contains the complete analysis data for the YAE models for model selection.
 * [Results - MRSNet - Extra Models](https://qyber.black/mrs/results-mrsnet-models-extra):
-  KFold-5 evaluation results (metrics and plots) for the additional literature models
-  (EncDec, fCNN, QMRS, QNet, QNetBasis). Results-only; no trained weights. Clone into
-  `data/model-extra`. Add `model-extra` to the model search path in `cfg.json` or
-  `mrsnet.json` if you want to run benchmarks against these result folders. You can clone
-  this into `data/models-extra`.
+  Non-selected external-model checkpoints and exploratory evaluation results for
+  EncDec, FCNN, QMRS, QNet and QNet-basis. Selected final models belong in
+  `data/model-dist`. Clone this repository into `data/model-extra` and add that
+  directory to the model search path in `cfg.json` or `mrsnet.json` to load its
+  retained checkpoints. Metric-only fold folders are not runnable models.
 * [Data - MRSNet - Simulated Spectra - MEGAPRESS](https://qyber.black/mrs/data-mrsnet-simulated-spectra-megapress):
   contains a range of simulated MEGAPRESS spectra with our simulators using the basis datasets in
   `data/basis-dist`. These datasets have been used in the papers for training and testing the
@@ -194,12 +224,29 @@ To generate a simulated spectra dataset with the standard set of metabolites use
 
 This uses the lcmodel basis set (see basis subcommand for other basis sets and
 how to generate them, if needed) to generate 10 spectra, sampling the
-concentrations randomly, adding normal distributed noise with a standard
-deviation of 0.1 to the time domain signal. The spectra are stored in a joblib
-datafile under `data/sim-spectra` according to the parameters that were used to
-generate them. The above would be stored in
-`data/sim-spectra/lcmodel/siemens/123.23/1.0/Cr-GABA-Gln-Glu-NAA/megapress/random/1.0-0.0-0.1/10-1`
+concentrations randomly, adding normal distributed noise to the time domain
+signal with a standard deviation drawn uniformly from [0, 0.1] for each
+spectrum. The spectra are stored in a joblib datafile under `data/sim-spectra`
+according to the parameters that were used to generate them. The above would be
+stored in
+`data/sim-spectra/lcmodel_2000_4096/siemens/123.23/None/Cr-GABA-Gln-Glu-NAA/megapress/random/1.0-adc_normal-0.0-0.1/10-1`
 where the folder `10-1` indicates that this is the 1st set of 10 spectra generated.
+
+With `--noise_type gg_random` the noise is instead generalised Gaussian noise
+added to the spectrum, with parameters fitted to the benchmark phantoms (see
+Noise Parameter Estimation). It needs the parameter table for the basis, for
+example `FIDA2D_GG-NOISE_MEGAPRESS_2.00_2000_4096_123.23.csv` for fid-a-2d at 2
+Hz, in the basis folder; the basis distribution has them for fid-a-2d (2 Hz),
+lcmodel and pygamma (2 Hz). For this noise type `--noise_sigma` is a gain on the
+measured noise level (default 1, the level of the phantoms relative to their
+signal) and `--noise_mu` is not used.
+
+Metabolite names with an x prefix (e.g. `xGABA1`) are spin-system variants of a
+metabolite (here GABA), simulated with FID-A from `MRSNet-spinSystems.mat`.
+With them the dataset keeps the standard names, and each spectrum uses one
+randomly chosen variant per metabolite (e.g. `--metabolites Cr GABA xGABA1 Gln
+Glu NAA` mixes GABA and xGABA1). The configuration value `use_multibasis` does
+the same without variants.
 
 ## Training a Network
 
@@ -342,7 +389,7 @@ Usage (in addition to estimation flags):
 Outputs and plots:
 
 * Writes `<series>_<variant>_metrics_lw_mc.json` with per-trial summaries (mean/std across trials)
-* Adds error bars to per-series and overall plots via `data/sim2gap/visualize_sim2real.py`
+* Per-trial summaries are available for downstream plotting
 * Appends folder tags `_lwMC<trials>-S<scale>-<dist>` to separate runs
 
 Notes:
@@ -402,6 +449,10 @@ After you have training/validation and benchmark outputs, you can aggregate resu
 
 This writes `PATH_TO_MODEL_ROOT/aggregate/all_results.csv` (overwriting if it exists).
 
+Run-local `evaluation*/phantom/metrics.json` summaries take precedence over
+older standalone benchmark files. Missing uncertainty summaries remain empty;
+training-target normalisation does not determine evaluation normalisation.
+
 The aggregation script:
 
 * Combines training/validation results with benchmark results
@@ -411,23 +462,37 @@ The aggregation script:
 
 ## Noise Parameter Estimation
 
+`NOISE_WORKFLOW_NOTES.md` describes the full noise workflow and its helper scripts. The notebook
+`etc/uncertainty.ipynb` holds the exploratory analysis of noise and linewidth uncertainty on the benchmark
+series; run it with the repository root as working directory, as it reads `data/benchmark` and
+`data/basis-dist` relative to it.
+
 The `estimate_noise.py` script estimates noise parameters from MEGAPRESS spectra by comparing experimental and simulated data. It fits generalized Gaussian distributions to the differences between experimental and simulated spectra, providing insights into the noise characteristics:
 
 * Processes multiple variants of benchmark series
 * Supports different basis sets (lcmodel, fid-a, fid-a-2d, pygamma, and SU bases)
-* Two fitting methods:
-  * `curve_fit`: Traditional least-squares fitting (faster, simpler)
-  * `mcmc`: Markov Chain Monte Carlo fitting (more robust, provides uncertainties)
+* Three fitting methods:
+  * `mle`: maximum likelihood (the default)
+  * `curve_fit`: bounded least-squares fit of the density to a histogram of the data
+  * `mcmc`: posterior median from Markov chain Monte Carlo (needs emcee; slower, reports uncertainties)
 * Generates noise models per experimental spectra across the frequencies and per series per frequency across the spectra in the series
+* Writes the per-spectrum parameters as a table the simulator reads (`gg_noise_parameters.csv`;
+  with `--parameter-file DIR`, all series of the run in one table named for the basis)
 * Generates diagnostic plots for visual inspection
 * Organizes results by series, fitting method, and variant
 
 Note:
 
-* MCMC fitting provides more robust results but is slower
-* The script automatically handles different basis set requirements
-* For SU bases, linewidth parameter is not allowed
-* All frequency-related parameters must be even, positive integers
+* For lcmodel and SU bases no linewidth may be given; for the others it defaults to 2 Hz
+* `--sample_rate` and `--samples` are rounded down to even numbers
+* Output goes to `data/noise-estimation` in the MRSNet folder unless `--results-dir` is given
+
+To make the parameter table for fid-a-2d at 2 Hz from all MEGA-PRESS series:
+
+```bash
+python estimate_noise.py E1 E2 E3 --source fid-a-2d --linewidth 2.0 \
+    --parameter-file data/basis/fid-a-2d/basis_files
+```
 
 ### Usage
 
@@ -480,7 +545,7 @@ that component is skipped rather than fitted over the whole spectrum. Intervals 
 points are also skipped. Use `--component-fit-target experimental` to fit the **scaled experimental
 signal** directly instead of subtracting the simulation. This is not raw scanner amplitude.
 
-`curve_fit` remains the default; request `--fitting-method mcmc` explicitly for MCMC. In component
+`mle` is the default fitting method. In component
 mode, `--component-min-samples` defaults to 8 finite samples (minimum allowed: 4). The same limit
 applies to the number of spectra available at each frequency, so small series may have skipped
 per-frequency fits. Constant data, invalid parameters, and failed fits receive explicit reasons.
@@ -504,23 +569,11 @@ chosen display-ppm intervals through the component filter arguments. They are no
 automatically. During manual fitting, `--ppm-mask-epsilon` labels the run; changing it alone
 does not recalculate the filters.
 
-The independent `estimate_benchmark_linewidths.py` script measures experimental linewidths and
-writes CSV/JSON summaries and plots. It does **not** automatically match the noise-estimation
-simulation to each phantom. See [Noise Workflow Notes](NOISE_WORKFLOW_NOTES.md) for the changes
-since the post-merge repair, known limits, and verification commands.
-
-### Regression checks
-
-With the project dependencies and pytest installed, run:
-
-```bash
-MPLBACKEND=Agg python -m pytest -q tests
-```
-
-The unit tests do not need MATLAB. Real E3 checks use cached 2 Hz bases and are skipped when
-the required local data are unavailable; they never launch a new basis simulation.
-The wide-ppm plotting checks also cover single-row, single-column, and ordinary grids in all
-four data modes, including rendering and PNG output.
+The independent `estimate_benchmark_linewidths.py` script measures experimental linewidths
+(magnitude-mode widths, with the Lorentzian absorption-mode equivalent) and writes CSV/JSON
+summaries and plots. It does **not** automatically match the noise-estimation simulation to each
+phantom. See [Noise Workflow Notes](NOISE_WORKFLOW_NOTES.md) for how the parameters are scaled,
+exported and used, and the known limits.
 
 ## Issues
 
@@ -547,11 +600,21 @@ Released versions:
 * v2.0 - update to python3 and tensorflow 2; code, api and ui cleanups; updates to
   spectra processing; extended dataset generation, model training, model selection,
   and quantification.
-* v2.1 - TensorFlow 2.20, Python 3.13 support, and enhanced model architectures including
-  autoencoders, autoencoder-quantifiers, and four extra deep learning models: EncDec,
-  FoundationalCNN (fCNN), QMRS, and QNet (with both basic and full basis set LLS variants).
-  Includes sim2real analysis, linewidth estimation, and JSON-based execution via run.py.
-* v2.2 Gradient visualization, generalized Gaussian (GG) noise support, MultiBasis generation
+* v2.1 - TensorFlow 2.20, Python 3.13 support, and enhanced
+  model architectures including autoencoders, autoencoder-quantifiers, and four extra
+  deep learning models: EncDec, FoundationalCNN (fCNN), QMRS, and QNet (with both basic
+  and full basis set LLS variants). Includes sim2real analysis, linewidth estimation,
+  and JSON-based execution via run.py.
+* v2.1.1 - checkpoint restoration, input-channel and basis-solver fixes,
+  separate evaluation normalisation, robust basis-linewidth fitting and
+  updated distributed models and results.
+* v2.1.2 - scripts in `etc/` reproducing the result data of the sim2real
+  paper from the distributed models and basis.
+* v2.1.3 - composition-matched gap decomposition and metabolite gain fit in `etc/` and
+  their stages in the paper data generator.
+* v2.1.4 - further sim2real analyses in `etc/` and their stages in the paper data
+  generator, now `etc/paper_sim2real.py`; alternative checkpoints in `data/model-dist`.
+* v2.2 - Gradient visualization, generalized Gaussian (GG) noise support, MultiBasis generation
   and mixed-linewidth datasets, adaptive Huber loss for robust training, noise parameter
   estimation and linewidth analysis for sim2real, plus assorted fixes and documentation updates.
 
@@ -587,3 +650,10 @@ For any general enquiries relating to this project, [send an e-mail](mailto:gitl
 Z Ma, M Chandler, O Karakus, SM Shermer, FC Langbein. **Code - MRSNet**. Version 2.2. Software, 2026.
 [[DEV:https://qyber.black/mrs/code-mrsnet]](https://qyber.black/mrs/code-mrsnet)
 [[MIRROR:https://github.com/qyber-black/code-mrsnet]](https://github.com/qyber-black/code-mrsnet)
+
+Machine-readable release metadata is provided in `CITATION.cff` for GitHub
+and `.zenodo.json` for Zenodo. Zenodo uses `.zenodo.json` when both files are
+present and assigns a new DOI to every release after it is tagged, so neither
+file carries a DOI; the DOI of each release is listed on Zenodo. Before a
+release, update the version in both files and the release date in
+`CITATION.cff`.

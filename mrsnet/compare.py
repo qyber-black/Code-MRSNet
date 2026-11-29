@@ -426,114 +426,114 @@ def compare_basis(ds, basis, high_ppm=-4.5, low_ppm=-1, n_fft_pts=2048, verbose=
   }
 
 def plot_diff_spectra(r, d, c, nu, metabolites, source, screen_dpi):
-    """Plot difference between dataset and basis reference spectrum.
+  """Plot difference between dataset and basis reference spectrum.
 
-    Parameters
-    ----------
-        r: Reference spectrum data
-        d: Dataset spectrum data
-        c: Concentration data
-        nu: Frequency data
-        metabolites (list): List of metabolite names
-        source (str): Data source identifier
-        screen_dpi (int): Screen DPI for plotting
-    """
-    # Plot difference between dataset and basis reference spectrum
-    figure, axes = plt.subplots(4, 4, sharex=True, dpi=screen_dpi)
-    axes[0,3].remove()
-    axes[1,3].remove()
-    axes[2,3].remove()
-    axes[3,3].remove()
+  Parameters
+  ----------
+      r: Reference spectrum data
+      d: Dataset spectrum data
+      c: Concentration data
+      nu: Frequency data
+      metabolites (list): List of metabolite names
+      source (str): Data source identifier
+      screen_dpi (int): Screen DPI for plotting
+  """
+  # Plot difference between dataset and basis reference spectrum
+  figure, axes = plt.subplots(4, 4, sharex=True, dpi=screen_dpi)
+  axes[0,3].remove()
+  axes[1,3].remove()
+  axes[2,3].remove()
+  axes[3,3].remove()
 
-    plt.suptitle(f"Difference between Data (blue) and {source.upper()} Reference (orange)")
+  plt.suptitle(f"Difference between Data (blue) and {source.upper()} Reference (orange)")
 
-    axes[0,0].set_title("Difference")
-    axes[0,0].plot(nu,d[0,0,:])
-    axes[0,0].plot(nu,r[0,0,:],linewidth=.75)
-    axes[0,0].set_ylabel("Magnitude")
-    axes[1,0].plot(nu,d[0,1,:])
-    axes[1,0].plot(nu,r[0,1,:],linewidth=.75)
-    axes[1,0].set_ylabel("Phase")
-    axes[2,0].plot(nu,d[0,2,:])
-    axes[2,0].plot(nu,r[0,2,:],linewidth=.75)
-    axes[2,0].set_ylabel("Real")
-    axes[3,0].plot(nu,d[0,3,:])
-    axes[3,0].plot(nu,r[0,3,:],linewidth=.75)
-    axes[3,0].set_ylabel("Imaginary")
-    axes[3,0].set_xlabel("Frequency (ppm)")
-    axes[3,0].xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{np.abs(x_val):.8g}"))
+  axes[0,0].set_title("Difference")
+  axes[0,0].plot(nu,d[0,0,:])
+  axes[0,0].plot(nu,r[0,0,:],linewidth=.75)
+  axes[0,0].set_ylabel("Magnitude")
+  axes[1,0].plot(nu,d[0,1,:])
+  axes[1,0].plot(nu,r[0,1,:],linewidth=.75)
+  axes[1,0].set_ylabel("Phase")
+  axes[2,0].plot(nu,d[0,2,:])
+  axes[2,0].plot(nu,r[0,2,:],linewidth=.75)
+  axes[2,0].set_ylabel("Real")
+  axes[3,0].plot(nu,d[0,3,:])
+  axes[3,0].plot(nu,r[0,3,:],linewidth=.75)
+  axes[3,0].set_ylabel("Imaginary")
+  axes[3,0].set_xlabel("Frequency (ppm)")
+  axes[3,0].xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{np.abs(x_val):.8g}"))
 
-    axes[0,1].set_title("Edit Off")
-    axes[0,1].plot(nu,d[1,0,:])
-    axes[0,1].plot(nu,r[1,0,:],linewidth=.75)
-    axes[0,1].sharey(axes[0,0])#get_shared_y_axes().join(axes[0,0], axes[0,1])
-    axes[1,1].plot(nu,d[1,1,:])
-    axes[1,1].plot(nu,r[1,1,:],linewidth=.75)
-    axes[1,1].sharey(axes[1,0])#get_shared_y_axes().join(axes[1,0], axes[1,1])
-    axes[2,1].plot(nu,d[1,2,:])
-    axes[2,1].plot(nu,r[1,2,:],linewidth=.75)
-    axes[2,1].sharey(axes[2,0])#get_shared_y_axes().join(axes[2,0], axes[2,1])
-    axes[3,1].plot(nu,d[1,3,:])
-    axes[3,1].plot(nu,r[1,3,:],linewidth=.75)
-    axes[3,1].sharey(axes[3,0])#get_shared_y_axes().join(axes[3,0], axes[3,1])
-    axes[3,1].set_xlabel("Frequency (ppm)")
-    axes[3,1].xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{np.abs(x_val):.8g}"))
+  axes[0,1].set_title("Edit Off")
+  axes[0,1].plot(nu,d[1,0,:])
+  axes[0,1].plot(nu,r[1,0,:],linewidth=.75)
+  axes[0,1].sharey(axes[0,0])#get_shared_y_axes().join(axes[0,0], axes[0,1])
+  axes[1,1].plot(nu,d[1,1,:])
+  axes[1,1].plot(nu,r[1,1,:],linewidth=.75)
+  axes[1,1].sharey(axes[1,0])#get_shared_y_axes().join(axes[1,0], axes[1,1])
+  axes[2,1].plot(nu,d[1,2,:])
+  axes[2,1].plot(nu,r[1,2,:],linewidth=.75)
+  axes[2,1].sharey(axes[2,0])#get_shared_y_axes().join(axes[2,0], axes[2,1])
+  axes[3,1].plot(nu,d[1,3,:])
+  axes[3,1].plot(nu,r[1,3,:],linewidth=.75)
+  axes[3,1].sharey(axes[3,0])#get_shared_y_axes().join(axes[3,0], axes[3,1])
+  axes[3,1].set_xlabel("Frequency (ppm)")
+  axes[3,1].xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{np.abs(x_val):.8g}"))
 
-    axes[0,2].set_title("Edit On")
-    axes[0,2].plot(nu,d[2,0,:])
-    axes[0,2].plot(nu,r[2,0,:],linewidth=.75)
-    axes[0,2].sharey(axes[0,0])#get_shared_y_axes().join(axes[0,0], axes[0,2])
-    axes[1,2].plot(nu,d[2,1,:])
-    axes[1,2].plot(nu,r[2,1,:],linewidth=.75)
-    axes[1,2].sharey(axes[1,0])#get_shared_y_axes().join(axes[1,0], axes[1,2])
-    axes[2,2].plot(nu,d[2,2,:])
-    axes[2,2].plot(nu,r[2,2,:],linewidth=.75)
-    axes[2,2].sharey(axes[2,0])#get_shared_y_axes().join(axes[2,0], axes[2,2])
-    axes[3,2].plot(nu,d[2,3,:])
-    axes[3,2].plot(nu,r[2,3,:],linewidth=.75)
-    axes[3,2].sharey(axes[3,0])#get_shared_y_axes().join(axes[3,0], axes[3,2])
-    axes[3,2].set_xlabel("Frequency (ppm)")
-    axes[3,2].xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{np.abs(x_val):.8g}"))
+  axes[0,2].set_title("Edit On")
+  axes[0,2].plot(nu,d[2,0,:])
+  axes[0,2].plot(nu,r[2,0,:],linewidth=.75)
+  axes[0,2].sharey(axes[0,0])#get_shared_y_axes().join(axes[0,0], axes[0,2])
+  axes[1,2].plot(nu,d[2,1,:])
+  axes[1,2].plot(nu,r[2,1,:],linewidth=.75)
+  axes[1,2].sharey(axes[1,0])#get_shared_y_axes().join(axes[1,0], axes[1,2])
+  axes[2,2].plot(nu,d[2,2,:])
+  axes[2,2].plot(nu,r[2,2,:],linewidth=.75)
+  axes[2,2].sharey(axes[2,0])#get_shared_y_axes().join(axes[2,0], axes[2,2])
+  axes[3,2].plot(nu,d[2,3,:])
+  axes[3,2].plot(nu,r[2,3,:],linewidth=.75)
+  axes[3,2].sharey(axes[3,0])#get_shared_y_axes().join(axes[3,0], axes[3,2])
+  axes[3,2].set_xlabel("Frequency (ppm)")
+  axes[3,2].xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{np.abs(x_val):.8g}"))
 
-    ax = plt.subplot(1, 4, 4)
-    plt.title('Concentrations')
-    ax.bar(np.linspace(0, c.shape[0] - 1, c.shape[0]), c)
-    ax.set_xticks(np.arange(len(metabolites)))
-    ax.set_xticklabels(molecules.short_name(metabolites))
+  ax = plt.subplot(1, 4, 4)
+  plt.title('Concentrations')
+  ax.bar(np.linspace(0, c.shape[0] - 1, c.shape[0]), c)
+  ax.set_xticks(np.arange(len(metabolites)))
+  ax.set_xticklabels(molecules.short_name(metabolites))
 
-    return figure
+  return figure
 
 def plot_mae_spectrum(mae_spectrum, nu, screen_dpi):
-    """Plot mean absolute error spectrum across all spectra.
+  """Plot mean absolute error spectrum across all spectra.
 
-    Parameters
-    ----------
-        mae_spectrum: numpy.ndarray of shape [acquisition, datatype, frequency]
-        nu: numpy.ndarray ppm axis
-        screen_dpi: int
+  Parameters
+  ----------
+      mae_spectrum: numpy.ndarray of shape [acquisition, datatype, frequency]
+      nu: numpy.ndarray ppm axis
+      screen_dpi: int
 
-    Returns
-    -------
-        matplotlib.figure.Figure
-    """
-    figure, axes = plt.subplots(4, 3, sharex=True, dpi=screen_dpi)
-    plt.suptitle("Mean Absolute Error across Spectra")
+  Returns
+  -------
+      matplotlib.figure.Figure
+  """
+  figure, axes = plt.subplots(4, 3, sharex=True, dpi=screen_dpi)
+  plt.suptitle("Mean Absolute Error across Spectra")
 
-    labels_dtype = ["Magnitude", "Phase", "Real", "Imaginary"]
-    labels_acq = ["Difference", "Edit Off", "Edit On"]
+  labels_dtype = ["Magnitude", "Phase", "Real", "Imaginary"]
+  labels_acq = ["Difference", "Edit Off", "Edit On"]
 
-    for acq in range(0,3):
-      for dt in range(0,4):
-        axes[dt, acq].plot(nu, mae_spectrum[acq, dt, :])
-        if acq == 0:
-          axes[dt, acq].set_ylabel(labels_dtype[dt])
-        if dt == 3:
-          axes[dt, acq].set_xlabel("Frequency (ppm)")
-        axes[dt, acq].set_ylabel("MAE (normalized)") if acq == 0 else None
-        axes[dt, acq].xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{np.abs(x_val):.8g}"))
-        if dt == 0:
-          axes[dt, acq].set_title(labels_acq[acq])
-    return figure
+  for acq in range(0,3):
+    for dt in range(0,4):
+      axes[dt, acq].plot(nu, mae_spectrum[acq, dt, :])
+      if acq == 0:
+        axes[dt, acq].set_ylabel(labels_dtype[dt])
+      if dt == 3:
+        axes[dt, acq].set_xlabel("Frequency (ppm)")
+      axes[dt, acq].set_ylabel("MAE (normalized)") if acq == 0 else None
+      axes[dt, acq].xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{np.abs(x_val):.8g}"))
+      if dt == 0:
+        axes[dt, acq].set_title(labels_acq[acq])
+  return figure
 
 def compute_peak_stats(d_inp, nu):
   """Compute basic peak stats (FWHM, drift, SNR) for NAA and Cr on edit_off magnitude.
@@ -691,8 +691,8 @@ def plot_mae_hist_combo(signed_spectrum, nu, all_diff, dtype_idx, screen_dpi, no
               ha='left', va='top', fontsize=9,
               bbox={'facecolor': 'white', 'alpha': 0.6, 'edgecolor': 'none', 'pad': 2})
   if acq == 0:
-      ax_l.set_title("Per-frequency signed error")
-      ax_m.set_title("Signed error distribution")
+    ax_l.set_title("Per-frequency signed error")
+    ax_m.set_title("Signed error distribution")
   fig.suptitle(f"{dtype_name} - Signed Error, Distribution, and Freq-Error Heatmap")
   fig.tight_layout()
   return fig

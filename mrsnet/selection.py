@@ -525,13 +525,15 @@ class Select:
           train_data = json.load(f)
         with open(os.path.join(model_path, f"validation_{self.error_type}_errors.json")) as f:
           val_data = json.load(f)
+        self._check_evaluation_norm(train_data)
+        self._check_evaluation_norm(val_data)
 
         # Extract comprehensive metrics
         train_p = [train_data['total']['abserror']['mean']]  # total MAE
         val_p = [val_data['total']['abserror']['mean']]      # total MAE
 
-        # FIXME: Store additional metrics for potential future use, for single and cross-validation below:
-        #        Currently we only use MAE, but we could extend this to include other metrics like R^2, std (stability: 1/(std + 1e-6)), generalization (1/(|train_mae-val_mae| + 1e-6)) etc. based on the JSON error file data.
+      # FIXME: Store additional metrics for potential future use, for single and cross-validation below:
+      #        Currently we only use MAE, but we could extend this to include other metrics like R^2, std (stability: 1/(std + 1e-6)), generalization (1/(|train_mae-val_mae| + 1e-6)) etc. based on the JSON error file data.
 
       else:
         # Cross-validation case
@@ -543,6 +545,8 @@ class Select:
             train_data = json.load(f)
           with open(os.path.join(model_path,"fold-"+str(f_cnt),f"validation_{self.error_type}_errors.json")) as f:
             val_data = json.load(f)
+          self._check_evaluation_norm(train_data)
+          self._check_evaluation_norm(val_data)
 
           train_p.append(train_data['total']['abserror']['mean'])  # total MAE
           val_p.append(val_data['total']['abserror']['mean'])      # total MAE
@@ -554,6 +558,13 @@ class Select:
         print(e)
       return None, None
     return val_p, train_p
+
+  def _check_evaluation_norm(self, data):
+    if self.error_type != 'concentration':
+      return
+    evaluation_norm = data.get('normalisation', {}).get('evaluation', data.get('norm'))
+    if evaluation_norm != 'max':
+      raise RuntimeError(f"Selection concentration objective requires max normalisation, got {evaluation_norm}")
 
   def _load_mrsnet_json(self, folder):
     """Load mrsnet.json from a model folder, supporting legacy tf_model layout.
@@ -1576,17 +1587,18 @@ class SelectGA(Select):
     # Store performance info
     self._save_performance(collection_name+"-ga", var_keys, fix_keys)
 
-def _ga_fitness_func(solution, solution_idx):
-  """Fitness function for Genetic Algorithm.
+def _ga_fitness_func(ga_instance, solution, solution_idx):
+  """Fitness function for Genetic Algorithm (PyGAD 3 calls it with the GA instance first).
 
   Parameters
   ----------
+      ga_instance: PyGAD GA instance
       solution (numpy.ndarray): GA solution (parameter indices)
       solution_idx (int): Index of the solution
 
   Returns
   -------
-      float: Fitness value (lower is better)
+      float: Fitness value, the inverse of the validation error (higher is better)
   """
   global ga_aux
   # Setup arguments

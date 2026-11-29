@@ -100,29 +100,29 @@ def set_auto_mixed_precision_policy_if_enabled(verbose=0):
       print(f"WARNING: AMP policy selection failed: {e}")
 
 def reshape_spectra_data(spectra_tensor, add_channel_dim=False):
-    """Reshape spectra data from (batch, acquisition, datatype, frequency) to (batch, acquisition*datatype, frequency).
+  """Reshape spectra data from (batch, acquisition, datatype, frequency) to (batch, acquisition*datatype, frequency).
 
-    This utility function standardizes the data reshaping used across all model types.
+  This utility function standardizes the data reshaping used across all model types.
 
-    Parameters
-    ----------
-        spectra_tensor (tensorflow.Tensor): Input spectra tensor with shape (batch, acquisition, datatype, frequency)
-        add_channel_dim (bool, optional): Whether to add a channel dimension for CNN models. Defaults to False
+  Parameters
+  ----------
+      spectra_tensor (tensorflow.Tensor): Input spectra tensor with shape (batch, acquisition, datatype, frequency)
+      add_channel_dim (bool, optional): Whether to add a channel dimension for CNN models. Defaults to False
 
-    Returns
-    -------
-        tensorflow.Tensor: Reshaped tensor with shape (batch, acquisition*datatype, frequency) or (batch, acquisition*datatype, frequency, 1) if add_channel_dim=True
-    """
-    if add_channel_dim:
-        return tf.reshape(spectra_tensor,
-                         (spectra_tensor.shape[0],
-                          spectra_tensor.shape[1] * spectra_tensor.shape[2],
-                          spectra_tensor.shape[3], 1))
-    else:
-        return tf.reshape(spectra_tensor,
-                         (spectra_tensor.shape[0],
-                          spectra_tensor.shape[1] * spectra_tensor.shape[2],
-                          spectra_tensor.shape[3]))
+  Returns
+  -------
+      tensorflow.Tensor: Reshaped tensor with shape (batch, acquisition*datatype, frequency) or (batch, acquisition*datatype, frequency, 1) if add_channel_dim=True
+  """
+  if add_channel_dim:
+    return tf.reshape(spectra_tensor,
+                     (spectra_tensor.shape[0],
+                      spectra_tensor.shape[1] * spectra_tensor.shape[2],
+                      spectra_tensor.shape[3], 1))
+  else:
+    return tf.reshape(spectra_tensor,
+                     (spectra_tensor.shape[0],
+                      spectra_tensor.shape[1] * spectra_tensor.shape[2],
+                      spectra_tensor.shape[3]))
 
 
 class Train:

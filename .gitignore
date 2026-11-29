@@ -4,18 +4,29 @@
 # SPDX-FileCopyrightText: Copyright (C) 2020-2026 Frank C Langbein <frank@langbein.org>, Cardiff University
 # SPDX-FileCopyrightText: Copyright (C) 2022-2025 Zien Ma, PhD student at Cardiff University
 # SPDX-License-Identifier: AGPL-3.0-or-later
-__pycache__
 *.pyc
+.*
+!/.zenodo.json
+!/.zenodo.json.license
+/.cursor/**
+/.idea
 /data/basis*
-/data/gg-noise-estimation/
-/data/model*
-/data/noise-estimation/
-/data/sim-spectra*
+/data/data-biggaba*
 /data/data-exp*
+/data/data-fitchallenge*
+/data/data-wand*
+/data/model*
+/data/sim-benchmark*
+/data/sim-spectra*
 /data/sim2real*
+/data/sim_fit*
+/local/
 /local/**
 /mrsnet/simulators/pygamma/gamma/
-/.**
+/mrsnet/simulators/spinach/
+/data/gg-noise-estimation/
+/data/noise-estimation/
 /venv
-/cfg.json
+__pycache__
+cfg.json
 /AGENTS.md

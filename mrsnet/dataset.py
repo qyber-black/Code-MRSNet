@@ -14,7 +14,6 @@ generating synthetic data, and exporting for model training.
 
 import math
 import os
-import random
 from itertools import combinations
 
 import joblib
@@ -24,6 +23,7 @@ import sobol_seq
 from tqdm import tqdm
 
 from mrsnet.cfg import Cfg
+from mrsnet.normalisation import normalise_concentrations, normalise_spectra
 from mrsnet.spectrum import Spectrum
 
 
@@ -353,14 +353,19 @@ class Dataset:
         lw_sel = [float(np.random.choice(lw_values)) for _ in self.metabolites]
         spectra = {}
         con = {m: float(cons[j]) for j, m in enumerate(self.metabolites)}
+        parts_b = []
+        for j, m in enumerate(self.metabolites):
+          b = basis_pool.get(lw_sel[j], None)
+          if b is None:
+            raise RuntimeError(f"No basis for chosen linewidth {lw_sel[j]}")
+          # One variant per metabolite, the same for all acquisitions (MultiBasis holds lists)
+          first = b.spectra[m][basis.acquisitions[0]]
+          parts_b.append((b, np.random.randint(len(first)) if isinstance(first, list) else None))
         for acq in basis.acquisitions:
           parts = []
-          for j, m in enumerate(self.metabolites):
-            b = basis_pool.get(lw_sel[j], None)
-            if b is None:
-              raise RuntimeError(f"No basis for chosen linewidth {lw_sel[j]}")
+          for (b, k), m in zip(parts_b, self.metabolites, strict=True):
             spec_or_list = b.spectra[m][acq]
-            parts.append(random.choice(spec_or_list) if isinstance(spec_or_list, list) else spec_or_list)
+            parts.append(spec_or_list[k] if k is not None else spec_or_list)
           spectra[acq] = Spectrum.combs([con[m] for m in self.metabolites], parts, id, acq, allow_mixed_linewidths=True)
         Spectrum.correct_b0_multi(spectra)
         if self.pulse_sequence == "megapress":
@@ -410,94 +415,46 @@ class Dataset:
         n_mu = np.random.uniform(0.0,noise_mu,num)
         n_sigma = np.random.uniform(0.0,noise_sigma,num)
       elif noise_type == "gg_random":
-        if "NAA" not in self.metabolites:
-          raise RuntimeError("GG scaling (scheme A) requires NAA in metabolite list")
-        naa_j = self.metabolites.index("NAA")
-        # Get GG noise parameters for each basis specified:
-        gg_noise = []
-        for b in bases:
-          gg_noise.append(b.get_gg_noise_kde(verbose))
-      else:
-        raise RuntimeError("Unknown noise type "+noise_type)
-      # --- GG scaling: NAA-based A_ref and A_ref_median ---
-      if noise_type == "gg_random":
-        def _basis_entry_peak(entry):
-          if isinstance(entry, list):
-            mx = 0.0
-            for s in entry:
-              f_m, _ = s.get_f()
-              mx = max(mx, float(np.max(np.abs(f_m))))
-            return mx
-          f_m, _ = entry.get_f()
-          return float(np.max(np.abs(f_m)))
+        # Noise parameters of measured spectra, per basis, and the basis peak heights. The parameters
+        # are for a spectrum whose reference (highest) peak has unit concentration, so each spectrum
+        # gets the gain max_m(c_m * peak_m) / max_m(peak_m): its own signal level relative to that
+        # reference, independent of the other spectra in the dataset.
+        gg_noise = [b.get_gg_noise_model(verbose) for b in bases]
         basis_peaks = []
         for b in bases:
-          ra = "edit_off" if (hasattr(b, "acquisitions") and "edit_off" in b.acquisitions) else b.acquisitions[0]
+          ra = "edit_off" if "edit_off" in b.acquisitions else b.acquisitions[0]
           pk = []
           for mname in self.metabolites:
-            pk.append(_basis_entry_peak(b.spectra[mname][ra]))
-          basis_peaks.append(np.clip(np.array(pk, dtype=np.float64), 1e-12, None))
-        A_refs = []
-        for i in range(len(self.spectra)):
-          bidx = spectra_basis_idx[i]
-          pk = basis_peaks[bidx]
-          c_naa = float(self.concentrations[i].get("NAA", 0.0))
-          A_refs.append(c_naa * pk[naa_j])
-        A_ref_median = max(float(np.median(A_refs)), 1e-12) if len(A_refs) > 0 else 1e-12
+            entry = b.spectra[mname][ra]
+            pk.append(max(float(np.max(np.abs(s.get_f()[0]))) for s in (entry if isinstance(entry, list) else [entry])))
+          pk = np.array(pk, dtype=np.float64)
+          basis_peaks.append(pk / np.max(pk))
+      else:
+        raise RuntimeError("Unknown noise type "+noise_type)
 
       n_cnt = 0
       for idx in range(num):
         if n_add[idx] <= noise_p:
           n_cnt += 1
-          # Add noise
+          # Add noise; GG parameters are drawn once per spectrum for all acquisitions
+          gg_params = None
           for a in self.spectra[idx]:
             if a != 'difference':
               if noise_type == "adc_normal":
                 self.spectra[idx][a].add_noise_adc_normal(mu=n_mu[idx], sigma=n_sigma[idx])
               elif noise_type == "gg_random":
-                bidx = spectra_basis_idx[idx]
-                kdes, paras = gg_noise[bidx]  # (kdes, paras)
-
-                # ---- Original sampling ----
-                kde_shape_re = kdes["Shape"][a]["real"].sample(1)[0, 0]
-                kde_shape_im = kdes["Shape"][a]["imaginary"].sample(1)[0, 0]
-                kde_scale_re = kdes["Scale"][a]["real"].sample(1)[0, 0]
-                kde_scale_im = kdes["Scale"][a]["imaginary"].sample(1)[0, 0]
-                kde_location_re = kdes["Location"][a]["real"].sample(1)[0, 0]
-                kde_location_im = kdes["Location"][a]["imaginary"].sample(1)[0, 0]
-
-                # Shape is log-domain in basis._get_gg_noise_kde_fida_log -> exp back
-                kde_shape_re = float(np.exp(kde_shape_re))
-                kde_shape_im = float(np.exp(kde_shape_im))
-
-                pk = basis_peaks[bidx]
-                c_naa = float(self.concentrations[idx].get("NAA", 0.0))
-                A_ref = c_naa * pk[naa_j]
-                # Valve gain (this is the GG equivalent of adc_normal sigma)
-                g_spec = float(noise_sigma) * max(A_ref, 0.0) / A_ref_median
-
-                kde_scale_re *= g_spec
-                kde_scale_im *= g_spec
-                kde_location_re *= g_spec
-                kde_location_im *= g_spec
-
-                self.spectra[idx][a].add_noise_gg_random(
-                  kde_shape_re, kde_shape_im,
-                  kde_scale_re, kde_scale_im,
-                  kde_location_re, kde_location_im
-                ,1)
-                # ---- Original add noise ----
-                # kde_shape_re = np.exp(gg_noise[spectra_basis_idx[idx]][0]["Shape"][a]["real"].sample(1)[0,0])
-                # kde_shape_im = np.exp(gg_noise[spectra_basis_idx[idx]][0]["Shape"][a]["imaginary"].sample(1)[0,0])
-                # kde_scale_re = gg_noise[spectra_basis_idx[idx]][0]["Scale"][a]["real"].sample(1)[0,0]
-                # kde_scale_im = gg_noise[spectra_basis_idx[idx]][0]["Scale"][a]["imaginary"].sample(1)[0,0]
-                # kde_location_re = gg_noise[spectra_basis_idx[idx]][0]["Location"][a]["real"].sample(1)[0,0]
-                # kde_location_im = gg_noise[spectra_basis_idx[idx]][0]["Location"][a]["imaginary"].sample(1)[0,0]
-                # # Add GG noise
-                # self.spectra[idx][a].add_noise_gg_random(kde_shape_re, kde_shape_im,
-                #                                          kde_scale_re, kde_scale_im,
-                #                                          kde_location_re, kde_location_im,
-                #                                          bases[spectra_basis_idx[idx]].global_normalise)
+                if gg_params is None:
+                  bidx = spectra_basis_idx[idx]
+                  gg_params = gg_noise[bidx].sample()
+                  if any(acq not in gg_params for acq in self.spectra[idx] if acq != 'difference'):
+                    raise RuntimeError(f"GG noise parameters lack acquisitions {list(self.spectra[idx])}; "
+                                       f"they have {list(gg_params)}")
+                  c = np.array([self.concentrations[idx][m] for m in self.metabolites], dtype=np.float64)
+                  gain = float(noise_sigma) * float(np.max(c * basis_peaks[bidx]))
+                (loc_re, scale_re, shape_re), (loc_im, scale_im, shape_im) = (gg_params[a]['real'],
+                                                                              gg_params[a]['imaginary'])
+                self.spectra[idx][a].add_noise_gg_random(shape_re, shape_im, gain * scale_re, gain * scale_im,
+                                                         gain * loc_re, gain * loc_im)
               else:
                 raise RuntimeError("Unknown noise type "+noise_type)
           if 'difference' in self.spectra[idx]:
@@ -600,17 +557,8 @@ class Dataset:
         axes = np.asarray([axes])
       norm_str = "" if norm == 'none' else f"({norm} normalised) "
       plt.suptitle(f"Concentrations {norm_str}of {self.name}; {len(self.spectra)} spectra")
-      cs = np.ndarray((n_spec,n_hst),dtype=np.float64)
-      k = 0
-      for c in self.concentrations:
-        cr = np.array([c[m] for m in self.metabolites], dtype=np.float64)
-        if norm == 'sum':
-          cs[k,:] = cr / np.sum(cr)
-        elif norm == 'max':
-          cs[k,:] = cr / np.max(cr)
-        else:
-          cs[k,:] = cr
-        k += 1
+      raw = [[c[m] for m in self.metabolites] for c in self.concentrations]
+      cs, _ = normalise_concentrations(raw, norm, role="target")
       for m in range(0,n_hst):
         axes[m].hist(cs[:,m], bins=int(np.max([25, np.ceil(n_spec/100)])))
         axes[m].set_title(self.metabolites[m])
@@ -619,7 +567,8 @@ class Dataset:
     return None
 
   def export(self, metabolites=None, high_ppm=-4.5, low_ppm=-1, n_fft_pts=2048, norm='sum',
-             acquisitions=['edit_off','difference'],datatype='magnitude', normalise=True, export_concentrations=True, verbose=0):
+             acquisitions=['edit_off','difference'],datatype='magnitude', normalise=True, export_concentrations=True, verbose=0,
+             free_spectra=False):
     """Export dataset to tensor format for model training.
 
     Parameters
@@ -657,6 +606,13 @@ class Dataset:
       d_inp = joblib.Parallel(n_jobs=-1, prefer="threads")(joblib.delayed(Dataset._export_spectra)(s,
                     acquisitions, datatype, high_ppm, low_ppm, n_fft_pts, normalise)
                 for s in tqdm(self.spectra, disable=(verbose<1)))
+      if free_spectra:
+        # Release the ~20 GB complex source array before the np.array() below,
+        # which otherwise doubles the export while the source is still resident.
+        # This is the host-OOM peak for the caeq runs (noisy+clean both loaded).
+        import gc
+        self.spectra = None
+        gc.collect()
       d_inp = np.array(d_inp, dtype=np.float64)
       if verbose > 0:
         print("  Shape: " + str(d_inp.shape) + " - [spectrum, acquisition, datatype, frequency]")
@@ -678,7 +634,7 @@ class Dataset:
       (d_out.shape[0] != d_inp.shape[0] or d_out.shape[1] != len(metabolites) or \
        d_inp.shape[1] != len(acquisitions) or d_inp.shape[2] != len(datatype) or \
        d_inp.shape[3] != n_fft_pts):
-        raise RuntimeError("Unexpected input/output tensor shape(s)")
+      raise RuntimeError("Unexpected input/output tensor shape(s)")
 
     if verbose > 4:
       self._check_export(d_inp,d_out,metabolites, high_ppm, low_ppm, n_fft_pts, norm,
@@ -716,23 +672,13 @@ class Dataset:
         nl="\n"
         fft = np.ndarray((len(acquisitions),n_fft_pts),dtype=np.complex64)
         a_idx = 0
-        a_norm = None
         for a in acquisitions:
-          if a == "edit_off":
-            a_norm = a_idx
           fft[a_idx,:], _ = self.spectra[s][a].rescale_fft(high_ppm=high_ppm,
                                                            low_ppm=low_ppm,
                                                            npts=n_fft_pts)
           a_idx += 1
         if normalise:
-          m = np.abs(fft)
-          p = np.angle(fft)
-          if a_norm is None:
-            no = np.max(m)
-          else:
-            no = np.max(m[a_norm,:])
-          m /= no
-          new_fft = np.multiply(m, np.exp(1j*p))
+          new_fft, no, _ = normalise_spectra(fft, acquisitions)
           diff = np.max(np.abs(np.abs(new_fft)*no - np.abs(fft)))
           if diff > 1e-4: # Magnitude errors can be in the 1e-5 range
             print(f"{nl}- Max. FFT center/normalise magnitude error: {diff}")
@@ -786,12 +732,9 @@ class Dataset:
       res = True
       for c in range(len(self.concentrations)):
         print(f"## Concentration tensor export test: {c: 10d}", end='\r', flush=True)
-        if norm == 'max':
-          nf = np.max([self.concentrations[c][m] for m in metabolites])
-        elif norm == 'sum':
-          nf = np.sum([self.concentrations[c][m] for m in metabolites])
-        else:
-          nf = 1.0
+        raw = [self.concentrations[c][m] for m in metabolites]
+        _, factors = normalise_concentrations(raw, norm, role="target")
+        nf = factors[0]
         diff = np.max(np.abs([ self.concentrations[c][metabolites[m]] - d_out[c,m]*nf \
                                for m in range(len(metabolites)) ]))
         if diff > 1e-10:
@@ -823,20 +766,11 @@ class Dataset:
     inp = np.ndarray((len(acquisitions),len(datatypes),n_fft_pts), dtype=np.float64)
     fft = np.ndarray((len(acquisitions),n_fft_pts),dtype=np.complex64)
     a_idx = 0
-    a_norm = None
     for a in acquisitions:
-      if a == "edit_off":
-        a_norm = a_idx
       fft[a_idx,:], _ = s[a].rescale_fft(high_ppm=high_ppm, low_ppm=low_ppm, npts=n_fft_pts)
       a_idx += 1
     if normalise:
-      m = np.abs(fft)
-      p = np.angle(fft)
-      if a_norm is None:
-        m /= np.max(m)
-      else:
-        m /= np.max(m[a_norm,:])
-      fft = np.multiply(m, np.exp(1j*p))
+      fft, _, _ = normalise_spectra(fft, acquisitions)
     for a_idx in range(0,fft.shape[0]):
       d_idx = 0
       for d in datatypes:
@@ -869,11 +803,5 @@ class Dataset:
     -------
         numpy.ndarray: Exported concentration tensor
     """
-    out = np.array([c[m] for m in metabolites], dtype=np.float64)
-    if norm == 'max':
-      out /= np.max(out)
-    elif norm == 'sum':
-      out /= np.sum(out)
-    elif norm != 'none':
-      raise RuntimeError(f"Unknown norm {norm}")
+    out, _ = normalise_concentrations([c[m] for m in metabolites], norm, role="target")
     return out

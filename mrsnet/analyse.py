@@ -23,6 +23,7 @@ import seaborn as sns
 from scipy.stats import linregress
 
 from mrsnet.cfg import Cfg
+from mrsnet.normalisation import normalise_concentrations
 
 
 def _sns_histplot_safe(ax, data, kde=False, bins='auto', color=None):
@@ -63,7 +64,8 @@ def _sns_histplot_safe(ax, data, kde=False, bins='auto', color=None):
 
 
 def analyse_model(model, inp, out, folder, prefix, id=None, save_conc=False, show_conc=False, norm=None,
-                  verbose=0, image_dpi=[300], screen_dpi=96, create_plots=True, clean_spectra=None):
+                  verbose=0, image_dpi=[300], screen_dpi=96, create_plots=True, clean_spectra=None,
+                  predictions=None):
   """Analyze model performance and generate reports.
 
   Performs comprehensive analysis of model performance including error metrics,
@@ -85,6 +87,7 @@ def analyse_model(model, inp, out, folder, prefix, id=None, save_conc=False, sho
       screen_dpi (int, optional): DPI for screen display. Defaults to 96
       create_plots (bool, optional): Whether to create and save plots. Defaults to True
       clean_spectra (numpy.ndarray, optional): Clean spectra ground truth for dual-output analysis. Defaults to None
+      predictions (numpy.ndarray, optional): Saved raw model outputs to analyse without a new forward pass.
 
   Returns
   -------
@@ -98,7 +101,11 @@ def analyse_model(model, inp, out, folder, prefix, id=None, save_conc=False, sho
   # Analyse data (assumed to be exported from dataset in format as used by model for train call)
   if not os.path.exists(folder):
     os.makedirs(folder)
-  pre = model.predict(inp,verbose=verbose)
+  pre = model.predict(inp,verbose=verbose) if predictions is None else np.asarray(predictions)
+  if len(pre) != len(inp):
+    raise ValueError("Prediction and input sample counts differ")
+  if model.output == "concentrations" and (pre.ndim != 2 or pre.shape[1] != len(model.metabolites)):
+    raise ValueError("Prediction metabolite count differs from model metadata")
 
   if model.output == "spectra":
     # Analyse output spectra and errors, if possible, as we have a pure autoencoder
@@ -108,30 +115,28 @@ def analyse_model(model, inp, out, folder, prefix, id=None, save_conc=False, sho
   if model.output != "concentrations":
     raise RuntimeError(f"Unknown output from model: {model.output} - cannot analyse")
 
-  if norm == 'max':
-    for i in range(pre.shape[0]):
-      dpre = np.max(pre[i, :])
-      if dpre != 0:
-        pre[i] /= dpre
-      if len(out) > 0:
-        dout = np.max(out[i, :])
-        if dout != 0:
-          out[i] /= dout
-  elif norm == 'sum':
-    for i in range(pre.shape[0]):
-      dpre = np.sum(pre[i, :])
-      if dpre != 0:
-        pre[i] /= dpre
-      if len(out) > 0:
-        dout = np.sum(out[i, :])
-        if dout != 0:
-          out[i] /= dout
-  elif norm != 'none' and norm is not None:
-    raise RuntimeError(f"Unknown norm {norm}")
+  evaluation_norm = "none" if norm is None else norm
+  pre, prediction_scale = normalise_concentrations(pre, evaluation_norm, role="prediction")
+  truth_scale = None
+  if len(out) > 0:
+    out, truth_scale = normalise_concentrations(out, evaluation_norm, role="target")
+  normalisation = {
+      "schema": 1,
+      "training_target": getattr(model, "norm", None),
+      "evaluation": evaluation_norm,
+      "metabolites": list(model.metabolites),
+      "clipping": False,
+      "invalid_policy": "error",
+      "negative_prediction_rows": int(np.sum(np.any(pre < 0, axis=1))),
+      "prediction_source": "model.predict" if predictions is None else "provided_raw_outputs",
+      "prediction_scale": prediction_scale.tolist(),
+      "truth_scale": None if truth_scale is None else truth_scale.tolist(),
+    }
 
   # Analyse if we have concentrations
   if len(out) > 0:
-    info, error = _analyse_model_error(model, pre, out, folder, prefix, norm, verbose, image_dpi, screen_dpi, create_plots)
+    info, error = _analyse_model_error(model, pre, out, folder, prefix, norm, verbose, image_dpi,
+                                       screen_dpi, create_plots, normalisation)
   else:
     info = None
     error = None
@@ -206,7 +211,8 @@ def analyse_model(model, inp, out, folder, prefix, id=None, save_conc=False, sho
   return pre, info, error
 
 
-def _analyse_model_error(model, pre, out, folder, prefix, norm, verbose, image_dpi, screen_dpi, create_plots=True):
+def _analyse_model_error(model, pre, out, folder, prefix, norm, verbose, image_dpi, screen_dpi,
+                         create_plots=True, normalisation=None):
   """Analyze model prediction errors.
 
   Parameters
@@ -233,6 +239,8 @@ def _analyse_model_error(model, pre, out, folder, prefix, norm, verbose, image_d
   abserror_min = np.min(abserror,axis=0)
   abserror_max = np.max(abserror,axis=0)
   info = { 'prefix': prefix, 'norm': norm }
+  if normalisation is not None:
+    info['normalisation'] = normalisation
 
   # Per metabolite plots/data
   if create_plots:
@@ -520,132 +528,7 @@ def _analyse_spectra_error(model, pre, inp, out, folder, prefix, id, norm, verbo
 
   return pre, info, error
 
-def _analyse_spectra_difference(inp_s,inp_e,id_s,id_e,datatype,noise,verbose):
-  dpi=200
-  for i in range(3):
-    inp_simul = inp_s[:, i, 0, :]
-    inp_exp = inp_e[:, i, 0, :]
 
-    variance = np.var(inp_simul, axis=1)
-    expected_variance = np.var(inp_exp, axis=1)
-    std = np.std(inp_simul, axis=1)
-    expected_std = np.std(inp_exp, axis=1)
-    mean = np.std(inp_simul, axis=1)
-    expected_mean = np.std(inp_exp, axis=1)
-
-    x = np.linspace(0, variance.shape[0], variance.shape[0])
-    y1 = variance
-
-    fig, ax = plt.subplots()
-    ax.plot(x, y1, label='Simulated Spectra')
-    if i == 0:
-      acquisition="DIFF"
-    elif i == 1:
-      acquisition = "EDIT-OFF"
-    elif i == 2:
-      acquisition = "EDIT-ON"
-    ax.set_title(id_s+": "+'Variance of'+ ' ' + acquisition)
-    ax.set_xlabel('Number of spectra')
-    ax.set_ylabel(datatype[0].capitalize())
-    ax.legend()
-    fig.set_dpi(dpi)
-    if verbose>3:
-      plt.show()
-    save_path = '/home/zien/Desktop/DIFF-ANA'
-    file_name = noise.capitalize() + ' ' + id_s + ": " + 'Variance of' + ' ' + acquisition +"@"+str(dpi) + ".png"
-    plt.savefig(os.path.join(save_path+"/"+file_name))
-
-    x = np.linspace(0, expected_variance.shape[0], expected_variance.shape[0])
-    y2 = expected_variance
-
-    fig, ax = plt.subplots()
-    ax.plot(x, y2, label='Experiment Spectra')
-
-    ax.set_title(id_e+": "+'Variance of' + ' ' + acquisition)
-    ax.set_xlabel('Number of spectra')
-    ax.set_ylabel(datatype[0].capitalize())
-    ax.legend()
-    fig.set_dpi(dpi)
-    if verbose > 3:
-      plt.show()
-    file_name1 = noise.capitalize() +' '+ id_e + ": " + 'Variance of' + ' ' + acquisition + "@" + str(dpi) + ".png"
-    plt.savefig(os.path.join(save_path+"/"+file_name1))
-
-    x = np.linspace(0, std.shape[0], std.shape[0])
-    y1 = std
-
-    fig, ax = plt.subplots()
-    ax.plot(x, y1, label='Simulated Spectra')
-    if i == 0:
-      acquisition = "DIFF"
-    elif i == 1:
-      acquisition = "EDIT-OFF"
-    elif i == 2:
-      acquisition = "EDIT-ON"
-    ax.set_title(id_s + ": " + 'Variance of' + ' ' + acquisition)
-    ax.set_xlabel('Number of spectra')
-    ax.set_ylabel(datatype[0].capitalize())
-    ax.legend()
-    fig.set_dpi(dpi)
-    if verbose > 3:
-      plt.show()
-    save_path = '/home/zien/Desktop/DIFF-ANA'
-    file_name = noise.capitalize() + ' ' + id_s + ": " + 'Std of' + ' ' + acquisition + "@" + str(dpi) + ".png"
-    plt.savefig(os.path.join(save_path + "/" + file_name))
-
-    x = np.linspace(0, expected_std.shape[0], expected_std.shape[0])
-    y2 = expected_std
-
-    fig, ax = plt.subplots()
-    ax.plot(x, y2, label='Experiment Spectra')
-
-    ax.set_title(id_e + ": " + 'Variance of' + ' ' + acquisition)
-    ax.set_xlabel('Number of spectra')
-    ax.set_ylabel(datatype[0].capitalize())
-    ax.legend()
-    fig.set_dpi(dpi)
-    if verbose > 3:
-      plt.show()
-    file_name1 = noise.capitalize() + ' ' + id_e + ": " + 'Std of' + ' ' + acquisition + "@" + str(
-      dpi) + ".png"
-    plt.savefig(os.path.join(save_path + "/" + file_name1))
-
-def _analyse_spectra_ttest(inp_s,inp_e):
-  for i in range(3):
-    inp_simul = inp_s[0, i, 0, :]
-    inp_exp = inp_e[0, i, 0, :]
-    if i == 0:
-      acquisition = "DIFF"
-    elif i == 1:
-      acquisition = "EDIT-OFF"
-    elif i == 2:
-      acquisition = "EDIT-ON"
-    print("For acquisition: ",acquisition)
-
-    from scipy.stats import levene, bartlett
-    bartlett_stat, bartlett_pvalue = bartlett(inp_exp, inp_simul)
-    print("Bartlett's test statistic:", bartlett_stat)
-    print("Bartlett's p-value:", bartlett_pvalue)
-    from scipy.stats import ttest_ind
-    hypothesis_value = 0
-    t_statistic, p_value = ttest_ind(inp_exp, inp_simul)
-    print("t-statistic:", t_statistic)
-    print("p-value:", p_value)
-    variance = np.var(inp_simul)
-    expected_variance = np.var(inp_exp)
-    if variance > expected_variance:
-      print("The spectrum is likely a noise model")
-    else:
-      print("Good")
-    if p_value < 0.05:
-      print("The mean of the spectrum significantly differs from the assumed value, indicating valuable information.")
-    else:
-      print("The mean of the spectrum does not significantly differ from the assumed value, suggesting that it may be attributed to the noise model.")
-
-
-
-
-# Plot difference
 def _plot_predicted_spectra(model, prefix, s, inp, pre, out):
   """Plot predicted spectra comparison.
 

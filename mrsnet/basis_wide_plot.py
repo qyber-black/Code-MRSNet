@@ -1,3 +1,8 @@
+# mrsnet/basis_wide_plot.py - MRSNet - basis plots over a wide ppm range
+#
+# SPDX-FileCopyrightText: Copyright (C) 2026 Zien Ma, PhD student at Cardiff University
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Wide-ppm basis plotting helpers.
 
 This module intentionally does not modify the existing Basis.plot/Spectrum.plot
@@ -72,7 +77,7 @@ def plot_basis_wide_ppm(basis, data="magnitude"):
 
       ax.plot(x_vals, y_plot)
       ax.set_xlim(plot_ppm_min, plot_ppm_max)
-      ax.xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{abs(x_val):.8g}"))
+      ax.xaxis.set_major_formatter(FuncFormatter(lambda x_val, tick_pos: f"{-x_val + 0.0:.8g}"))
       ax.set_xlabel("Frequency (ppm)")
 
       ml = molecules.convert_names([metab], shorten=True)[0]

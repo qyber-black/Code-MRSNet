@@ -111,6 +111,7 @@ for ii = 1:length(metabolites)
         p.lw    = linewidths(jj);   % change lw default
         spinSys = metabolites{ii}; % spin system to simulate
         load spinSystems;          % load spin systems and select desired metabolite
+        load('MRSNet-spinSystems.mat');   % MRSNet spin-system variants (sysx...)
         sys = eval(['sys' spinSys]);
 
         % Run full simulation and save output in f_name

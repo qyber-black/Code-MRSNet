@@ -9,7 +9,7 @@ Use these in CLI choices, source checks, and path logic so renames and new sourc
 are consistent and typo-safe.
 """
 
-# Basis source identifiers (used in mrsnet.py choices, basis.py, simulators)
+# Basis source identifiers (used in mrsnet.py and mrsnet/gg_noise.py)
 SOURCE_LCMODEL = "lcmodel"
 SOURCE_FIDA = "fid-a"
 SOURCE_FIDA_2D = "fid-a-2d"
