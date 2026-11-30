@@ -124,8 +124,8 @@ def _load_control():
 CM = _load_control()
 
 VARIANTS = ("A-baseline", "B-linewidth", "C-noise", "D-linewidth-noise")
-REFERENCE_DIR = "data/sim2real/paper-gaba-phantom/composition-matched"
-DEFAULT_OUT = "data/sim2real/paper-gaba-phantom/composition-decomposition"
+REFERENCE_DIR = "data/sim2real/paper-sim2real/composition-matched"
+DEFAULT_OUT = "data/sim2real/paper-sim2real/composition-decomposition"
 LINEWIDTH_CSV = "data/sim2real/linewidth/basis-mixture-off/linewidth_per_spectrum.csv"
 REGISTRY = "data/model-dist/paper-model-registry/model_registry.json"
 BASIS_NAME = "FIDA2D_{m}_MEGAPRESS_EDIT{a}_{lw:.2f}_2000_4096_123.23.mat"

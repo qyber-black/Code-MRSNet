@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 #
-# paper_gaba_phantom.py - MRSNet - result data of the GABA phantom paper
+# paper_sim2real.py - MRSNet - result data of the sim2real paper
 #
 # SPDX-FileCopyrightText: Copyright (C) 2026 Frank C Langbein <frank@langbein.org>, Cardiff University
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-r"""Generate the result data of the GABA phantom paper from the released data repositories.
+r"""Generate the result data of the sim2real paper from the released data repositories.
 
 Z Ma, SM Shermer, O Karakus, FC Langbein (MELBA submission, 2026).
 
@@ -21,6 +21,12 @@ etc/composition_matched_decomposition.py; its result folder is verified and
 packaged by the stage decomposition below. The per-metabolite signal-gain fit
 is the separate script etc/metabolite_gain_fit.py (mrsnet library, SciPy, no
 TensorFlow); the stage gains below reruns it and packages its result folder.
+The fitted gains applied to the matched simulations are the separate script
+etc/composition_matched_gains.py (inference); the stage composition-gains
+reruns it and packages its result folder. The FCNN retraining with cross-fitted
+gains is the separate script etc/gain_adjusted_training.py (GPU training, CPU
+evaluation); the stage gain-adjusted-training verifies its trained checkpoints,
+reruns its evaluation and packages the result.
 
 Inputs (all released; paths below the MRSNet checkout --code-root, default: the
 checkout containing this script):
@@ -28,7 +34,10 @@ checkout containing this script):
 * data/benchmark            data-megapress-spectra (info.json metadata, export folders)
 * data/model-dist           results-mrsnet-models: model registry and the thirteen
                             adopted checkpoints with their phantom and simulated raw
-                            predictions and ground truth
+                            predictions and ground truth; the paper's alternative
+                            checkpoints (training seeds, gain-adjusted and
+                            measured-basis FCNN) next to them, indexed in
+                            paper-model-registry/alternative_checkpoints.json
 * data/model-yae            results-mrsnet-models-yae: caeq_noval five-seed candidate
                             runs, caeq/aeq/ae_kfold selection folds, and the superseded
                             OFF/ON YAE pair at the repository root
@@ -37,12 +46,27 @@ checkout containing this script):
 * MANIFEST_CURATED below    curated identity and dependency policy (stage manifest)
 * optionally a finished ``etc/composition_matched.py --outdir DIR`` result folder
 * a finished ``etc/composition_matched_decomposition.py`` result folder (default:
-  the released data/sim2real/paper-gaba-phantom/composition-decomposition)
-* the released data/sim2real/paper-gaba-phantom/metabolite-gains folder, if present,
+  the released data/sim2real/paper-sim2real/composition-decomposition)
+* the released data/sim2real/paper-sim2real/metabolite-gains folder, if present,
   and an interpreter with the mrsnet dependencies for etc/metabolite_gain_fit.py
   (--gains-python, --gains-python-path)
+* for stage gain-adjusted-training: the released gain-adjusted-training folder or a
+  finished ``etc/gain_adjusted_training.py`` folder (--gain-adjusted DIR); its nine
+  checkpoints are resolved through the alternative index (or --gain-adjusted-models)
+* for stages seed-replication and measured-basis-training: the released folders or
+  finished ``etc/seed_replication.py`` and ``etc/measured_basis_training.py``
+  folders (--seed-replication, --measured-basis), checkpoints as above (or
+  --seed-models, --measured-basis-models)
+* for stages phase-corrected-inference, alternative-variants and phantom-finetune:
+  the released folders or finished ``etc/phase_corrected_inference.py``,
+  ``etc/alternative_variants.py`` and ``etc/phantom_finetune.py`` folders
+  (--phase-corrected, --alternative-variants, --phantom-finetune); checkpoints
+  through the alternative index
+* for stage sensitivity-checks: the released folder or a finished
+  ``etc/sensitivity_checks.py`` folder (--sensitivity-checks), which reads the
+  released seed-replication, phantom-finetune and lcmodel-fida-basis results
 
-Outputs (below --outdir, default data/sim2real/paper-gaba-phantom, i.e. the
+Outputs (below --outdir, default data/sim2real/paper-sim2real, i.e. the
 results-mrsnet-sim2real repository). The paper consumer of each file is named in
 the docstring of the stage that writes it:
 
@@ -56,6 +80,14 @@ the docstring of the stage that writes it:
   composition-matched/*                                          stage composition
   composition-decomposition/*                                    stage decomposition
   metabolite-gains/*                                             stage gains
+  composition-gains/*                                            stage composition-gains
+  gain-adjusted-training/*                                       stage gain-adjusted-training
+  seed-replication/*                                             stage seed-replication
+  measured-basis-training/*                                      stage measured-basis-training
+  phase-corrected-inference/*                                    stage phase-corrected-inference
+  alternative-variants/*                                         stage alternative-variants
+  phantom-finetune/*                                             stage phantom-finetune
+  sensitivity-checks/*                                           stage sensitivity-checks
   provenance.json        script and input hashes of the last run of each stage
 
 The spectral measurements (data/sim2real/magnitude-residuals, linewidth) and the
@@ -64,11 +96,11 @@ released already; the paper reads them directly.
 
 Usage, from the repository root::
 
-  etc/paper_gaba_phantom.py                            # all non-inference stages
-  etc/paper_gaba_phantom.py --stage selected           # one stage (repeatable)
-  etc/paper_gaba_phantom.py --composition-matched DIR  # also package DIR
-  etc/paper_gaba_phantom.py --decomposition DIR        # verify and package another decomposition
-  etc/paper_gaba_phantom.py --gains-python PY --gains-python-path DIRS  # interpreter for stage gains
+  etc/paper_sim2real.py                            # all non-inference stages
+  etc/paper_sim2real.py --stage selected           # one stage (repeatable)
+  etc/paper_sim2real.py --composition-matched DIR  # also package DIR
+  etc/paper_sim2real.py --decomposition DIR        # verify and package another decomposition
+  etc/paper_sim2real.py --gains-python PY --gains-python-path DIRS  # interpreter for stage gains
 
 Every stage checks its inputs (registry checkpoint and result pins, saved summaries
 against raw arrays, benchmark metadata against saved truth) and fails rather than
@@ -79,6 +111,7 @@ round-trip form, so a rerun on the same inputs reproduces the files byte for byt
 import argparse
 import csv
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -91,7 +124,7 @@ from pathlib import Path
 import numpy as np
 
 CODE_ROOT = Path(__file__).resolve().parents[1]
-GENERATOR = "etc/paper_gaba_phantom.py"
+GENERATOR = "etc/paper_sim2real.py"
 METABOLITES = ["Cr", "GABA", "Gln", "Glu", "NAA"]
 OUTCOMES = [*METABOLITES, "Overall"]
 # Metadata concentration keys of data-megapress-spectra, in metabolite order.
@@ -195,13 +228,13 @@ MATCHED_FILES = (
   *(m + "-phantom-runtime-control.npz" for m in MATCHED_MODELS),
 )
 # Files of an etc/composition_matched_decomposition.py result folder that the paper renders from.
-DECOMPOSITION = "data/sim2real/paper-gaba-phantom/composition-decomposition"
+DECOMPOSITION = "data/sim2real/paper-sim2real/composition-decomposition"
 DECOMPOSITION_VARIANTS = ("A-baseline", "B-linewidth", "C-noise", "D-linewidth-noise")
 DECOMPOSITION_FILES = ("protocol.json", "metrics.csv", *(v + ".npz" for v in DECOMPOSITION_VARIANTS))
 # Inputs whose SHA-256 a decomposition protocol must record (besides the registry
 # checkpoints and metadata, the YAE phantom inputs and the basis files of every
 # linewidth used, which are derived below), whatever its own list says.
-DECOMPOSITION_REFERENCE = "data/sim2real/paper-gaba-phantom/composition-matched"
+DECOMPOSITION_REFERENCE = "data/sim2real/paper-sim2real/composition-matched"
 DECOMPOSITION_LINEWIDTHS = "data/sim2real/linewidth/basis-mixture-off/linewidth_per_spectrum.csv"
 DECOMPOSITION_SOURCES = (
   "etc/composition_matched_decomposition.py",
@@ -234,13 +267,13 @@ BASIS_FILE = re.compile(r"FIDA2D_([A-Za-z0-9]+)_MEGAPRESS_EDIT(ON|OFF)_(\d+\.\d\
 # Thread settings under which the decomposition is run and recorded.
 DECOMPOSITION_THREADS = {"TF_NUM_INTRAOP_THREADS": "4", "TF_NUM_INTEROP_THREADS": "2", "OPENBLAS_NUM_THREADS": "2"}
 # Result folder of etc/metabolite_gain_fit.py, its files, and the files a rerun must reproduce byte for byte.
-GAINS = "data/sim2real/paper-gaba-phantom/metabolite-gains"
+GAINS = "data/sim2real/paper-sim2real/metabolite-gains"
 GAINS_FILES = ("series_gains.csv", "per_spectrum.csv", "recovery.csv", "gate1.json", "README.md", "protocol.json")
 GAINS_REPRODUCED = GAINS_FILES[:-1]
 # Inputs whose SHA-256 a gains protocol must record (besides the ten 1.0 Hz basis files).
 GAINS_SOURCES = (
   "etc/metabolite_gain_fit.py",
-  "data/sim2real/paper-gaba-phantom/benchmark_manifest.json",
+  "data/sim2real/paper-sim2real/benchmark_manifest.json",
   "data/benchmark/benchmark_sequences.json",
   DECOMPOSITION_LINEWIDTHS,
   DECOMPOSITION + "/protocol.json",
@@ -267,8 +300,91 @@ GAINS_SOURCES = (
 )
 # Thread settings under which the gain fit is run and recorded.
 GAINS_THREADS = {"OPENBLAS_NUM_THREADS": "2", "OMP_NUM_THREADS": "2"}
+# Result folder of etc/composition_matched_gains.py (metabolite gains in the matched simulations).
+COMPOSITION_GAINS = "data/sim2real/paper-sim2real/composition-gains"
+COMPOSITION_GAINS_VARIANTS = ("E-gains", "F-linewidth-noise-gains")
+COMPOSITION_GAINS_FILES = ("protocol.json", "metrics.csv", *(v + ".npz" for v in COMPOSITION_GAINS_VARIANTS))
+COMPOSITION_GAINS_GATED = ("A-baseline", "D-linewidth-noise")
+# Inputs whose SHA-256 a composition-gains protocol must record (besides the registry
+# checkpoints and metadata and the basis files of every linewidth used).
+COMPOSITION_GAINS_SOURCES = (
+  "etc/composition_matched_gains.py",
+  "etc/composition_matched_decomposition.py",
+  "etc/composition_matched.py",
+  REGISTRY,
+  GAINS + "/series_gains.csv",
+  "data/sim2real/paper-sim2real/benchmark_manifest.json",
+  DECOMPOSITION_REFERENCE + "/metrics.csv",
+  *(DECOMPOSITION + "/" + v + ".npz" for v in COMPOSITION_GAINS_GATED),
+  *(
+    "mrsnet/" + n
+    for n in (
+      "basis.py",
+      "dataset.py",
+      "spectrum.py",
+      "normalisation.py",
+      "cfg.py",
+      "fcnn.py",
+      "cnn.py",
+      "ae_quantifier.py",
+      "qnet.py",
+      "basis_lls.py",
+    )
+  ),
+)
+# Metabolites whose OFF gains the matched simulations apply (those the gain recovery check recovers).
+COMPOSITION_GAINS_ADJUSTED = ("Cr", "GABA", "Glu")
+# Result folder of etc/gain_adjusted_training.py (FCNN retrained with cross-fitted gains),
+# the default folder of its trained checkpoints, and its design.
+GAIN_ADJUSTED = "data/sim2real/paper-sim2real/gain-adjusted-training"
+GAIN_ADJUSTED_ARMS = ("control", "adjusted-A", "adjusted-B")
+GAIN_ADJUSTED_SEEDS = (20261127, 20261128, 20261129)
+GAIN_ADJUSTED_FOLDS = {"A": ("E1", "E3", "E6", "E8", "E11"), "B": ("E2", "E4", "E7", "E9", "E14")}
+GAIN_ADJUSTED_RESULTS = ("metrics.csv", "results.json", "predictions.npz")
+GAIN_ADJUSTED_ALPHA = 0.05
+# Alternative checkpoints (training seeds, gain-adjusted and measured-basis FCNN) placed
+# next to the released ones in data/model-dist by etc/alternative_checkpoints.py.
+ALTERNATIVES = "data/model-dist/paper-model-registry/alternative_checkpoints.json"
+SEED_REPLICATION = "data/sim2real/paper-sim2real/seed-replication"
+SEED_REPLICATION_RESULTS = ("metrics.csv", "results.json", "predictions.npz")
+MEASURED_BASIS = "data/sim2real/paper-sim2real/measured-basis-training"
+MEASURED_BASIS_RESULTS = ("metrics.csv", "results.json", "predictions.npz", "training_set_sha256.json")
+# etc/measured_basis_training.py reads the FID-A seeds from SEED_REPLICATION (a module
+# constant, frozen with the script's hash); the stage redirects it to a resolved copy.
+MEASURED_BASIS_RUNNER = (
+  "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import measured_basis_training as mb; "
+  "mb.SEED_REPLICATION = Path(sys.argv[2]); "
+  "sys.argv = ['measured_basis_training.py', 'evaluate', '--out', sys.argv[3], '--models', sys.argv[3]]; mb.main()"
+)
+# Further sources of the phantom gap; each script resolves its checkpoints through
+# ALTERNATIVES and reads the released seed-replication predictions.
+PHASE_CORRECTED = "data/sim2real/paper-sim2real/phase-corrected-inference"
+PHASE_CORRECTED_RESULTS = ("metrics.csv", "results.json", "predictions.npz")
+ALTERNATIVE_VARIANTS = "data/sim2real/paper-sim2real/alternative-variants"
+ALTERNATIVE_VARIANTS_RESULTS = ("metrics.csv", "results.json", "predictions.npz")
+PHANTOM_FINETUNE = "data/sim2real/paper-sim2real/phantom-finetune"
+PHANTOM_FINETUNE_RESULTS = ("metrics.csv", "results.json")
+SENSITIVITY_CHECKS = "data/sim2real/paper-sim2real/sensitivity-checks"
+SENSITIVITY_CHECKS_RESULTS = ("metrics.csv", "results.json", "predictions.npz")
 # Stages in the order they run.
-STAGES = ("manifest", "selected", "audit", "descriptive", "cnn", "composition", "decomposition", "gains")
+STAGES = (
+  "manifest",
+  "selected",
+  "audit",
+  "descriptive",
+  "cnn",
+  "composition",
+  "decomposition",
+  "gains",
+  "composition-gains",
+  "gain-adjusted-training",
+  "seed-replication",
+  "measured-basis-training",
+  "phase-corrected-inference",
+  "alternative-variants",
+  "phantom-finetune",
+  "sensitivity-checks",
+)
 
 
 # ------------------------------------------------------------------ helpers
@@ -1414,6 +1530,647 @@ def stage_gains(code, out, python, python_path):
   return ["metabolite-gains/" + n for n in names], inputs
 
 
+# ------------------------------------------------------------------ stage: composition-gains
+def composition_gains_vectors(code, ids):
+  """Per-spectrum gain vectors (METABOLITES order) from the released OFF gain fit, as the script applies them."""
+  records = json.loads((code / "data/sim2real/paper-sim2real/benchmark_manifest.json").read_text())["records"]
+  series = {r["spectrum_id"]: r["acquisition_series_id"] for r in records}
+  gains = {}
+  with (code / GAINS / "series_gains.csv").open(newline="") as stream:
+    for r in csv.DictReader(stream):
+      if r["model"] == "OFF" and r["cohort"] == "all" and r["metabolite"] in COMPOSITION_GAINS_ADJUSTED:
+        if r["role"] == "free":
+          gains[r["series"], r["metabolite"]] = float(r["gain"])
+  return np.asarray([[gains.get((series[sid], m), 1.0) for m in METABOLITES] for sid in ids])
+
+
+def verify_composition_gains(code, folder):
+  """Check a composition-gains result folder against its inputs and recompute its metrics.
+
+  Requires all COMPOSITION_GAINS_FILES, a complete protocol run under
+  DECOMPOSITION_THREADS whose gate rebuilt A-baseline and D-linewidth-noise
+  with the released input hashes and predictions (difference 0) for all five
+  models, and recorded source hashes that include COMPOSITION_GAINS_SOURCES and
+  equal the checkout. The gain vectors and simulated compositions must follow
+  from the released gain fit and the preparation labels, and every row of
+  metrics.csv must equal its recomputation from the raw arrays (E and F here, A
+  and D from the released decomposition, the phantom MAE from the control) to
+  1e-12. Returns the source hashes.
+  """
+  missing = [n for n in COMPOSITION_GAINS_FILES if not (folder / n).is_file()]
+  if missing:
+    raise ValueError("incomplete composition-gains result: " + ", ".join(missing))
+  protocol = json.loads((folder / "protocol.json").read_text())
+  if protocol.get("status") != "complete" or protocol.get("models") != list(MATCHED_MODELS):
+    raise ValueError("incomplete composition-gains protocol")
+  if protocol["runtime"]["threads"] != DECOMPOSITION_THREADS:
+    raise ValueError("composition gains not run with the recorded thread settings")
+  gate = protocol["gate"]
+  if set(gate) != {f"{m}/{v}" for m in MATCHED_MODELS for v in COMPOSITION_GAINS_GATED} or not all(
+    g["input_hashes_equal"] and g["max_abs_prediction_difference"] == 0 for g in gate.values()
+  ):
+    raise ValueError("composition-gains gate failed")
+  sources = protocol["source_sha256"]
+  if not set(COMPOSITION_GAINS_SOURCES) <= set(sources):
+    raise ValueError("composition-gains source hashes lack a required input")
+  for name, digest in sources.items():
+    if sha256(child(code, name)) != digest:
+      raise ValueError("composition-gains input changed: " + name)
+  with (code / DECOMPOSITION_REFERENCE / "metrics.csv").open(newline="") as stream:
+    phantom = {
+      (r["model"], r["metabolite"]): float(r["mae"]) for r in csv.DictReader(stream) if r["domain"] == "phantom-cpu"
+    }
+  arrays = {}
+  for variant in COMPOSITION_GAINS_GATED:
+    with np.load(code / DECOMPOSITION / (variant + ".npz"), allow_pickle=False) as z:
+      arrays[variant] = {k: z[k] for k in z.files}
+  for variant in COMPOSITION_GAINS_VARIANTS:
+    with np.load(folder / (variant + ".npz"), allow_pickle=False) as z:
+      arrays[variant] = {k: z[k] for k in z.files}
+  ids, truth = arrays["A-baseline"]["id"].tolist(), arrays["A-baseline"]["truth"]
+  gains = composition_gains_vectors(code, ids)
+  scaled = truth * gains
+  for variant in COMPOSITION_GAINS_VARIANTS:
+    z = arrays[variant]
+    if z["id"].tolist() != ids or not np.array_equal(z["truth"], truth) or not np.array_equal(z["gains"], gains):
+      raise ValueError("composition-gains cohort or gains differ: " + variant)
+    if not np.allclose(z["simulated_composition"], scaled / scaled.max(axis=1, keepdims=True), atol=1e-12, rtol=0):
+      raise ValueError("composition-gains simulated compositions differ: " + variant)
+  expected_lw = arrays["D-linewidth-noise"]["basis_linewidth_hz"]
+  if not np.array_equal(arrays["F-linewidth-noise-gains"]["basis_linewidth_hz"], expected_lw) or not np.array_equal(
+    arrays["F-linewidth-noise-gains"]["noise_sigma"], arrays["D-linewidth-noise"]["noise_sigma"]
+  ):
+    raise ValueError("composition-gains F does not use D's linewidths and sigmas")
+
+  def maes(prediction):
+    p = prediction[1:].reshape(-1, len(METABOLITES))
+    t = np.tile(truth, (prediction.shape[0] - 1, 1))
+    err = np.abs(p / p.max(axis=1, keepdims=True) - t / t.max(axis=1, keepdims=True))
+    return [*err.mean(axis=0), err.mean()]
+
+  with (folder / "metrics.csv").open(newline="") as stream:
+    rows = list(csv.DictReader(stream))
+  variants = (*COMPOSITION_GAINS_GATED, *COMPOSITION_GAINS_VARIANTS)
+  if len(rows) != len(MATCHED_MODELS) * len(variants) * (len(METABOLITES) + 1):
+    raise ValueError("composition-gains metrics.csv rows incomplete")
+  table = {(r["model"], r["variant"], r["metabolite"]): r for r in rows}
+  for model in MATCHED_MODELS:
+    base = maes(arrays["A-baseline"]["prediction_raw_" + model])
+    for variant in variants:
+      for m, v, b in zip(
+        (*METABOLITES, "Overall"), maes(arrays[variant]["prediction_raw_" + model]), base, strict=True
+      ):
+        r = table[model, variant, m]
+        ph = phantom[model, m]
+        if not np.allclose(
+          [
+            float(r["mae"]),
+            float(r["mae_baseline_matched_noisy"]),
+            float(r["mae_phantom_cpu"]),
+            float(r["gap_fraction_closed"]),
+          ],
+          [v, b, ph, (v - b) / (ph - b)],
+          atol=1e-12,
+          rtol=0,
+        ):
+          raise ValueError(f"composition-gains metric differs from the raw arrays: {model}/{variant}/{m}")
+  return dict(sources)
+
+
+def stage_composition_gains(code, out, python):
+  """Rerun etc/composition_matched_gains.py and package composition-gains/*: gains in the matched simulations.
+
+  Paper consumer: render_composition_gains.py (tables/composition_gains_rows.tex,
+  constants/composition_gains_macros.tex), which renders the fractions of the
+  phantom gap that the E and F variants reproduce.
+
+  The script needs TensorFlow inference. This stage always reruns it on the CPU
+  (--python, DECOMPOSITION_THREADS) into a temporary folder (about 4 min on 64
+  cores) and checks the rerun with verify_composition_gains. If the released
+  COMPOSITION_GAINS folder exists it is verified the same way, its metrics.csv
+  must be byte identical to the rerun's and every array of its .npz files equal;
+  the released files are then copied unchanged below --outdir. Without a released
+  folder the rerun's files are copied.
+  """
+  folder = out / "composition-gains"
+  released = code / COMPOSITION_GAINS
+  env = dict(os.environ)
+  env["PYTHONPATH"] = os.pathsep.join([str(code), *filter(None, [env.get("PYTHONPATH")])])
+  env.update(DECOMPOSITION_THREADS)
+  env.setdefault("CUDA_VISIBLE_DEVICES", "-1")
+  env.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+  env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+  env.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
+  with tempfile.TemporaryDirectory(prefix="composition-gains-") as tmp:
+    rerun = Path(tmp) / "result"
+    subprocess.run(  # noqa: S603
+      [python, str(code / "etc/composition_matched_gains.py"), "--code-root", str(code), "--outdir", str(rerun)],
+      check=True,
+      cwd=tmp,
+      env=env,
+      stdout=subprocess.DEVNULL,
+    )
+    inputs = verify_composition_gains(code, rerun)
+    source = rerun
+    if released.is_dir():
+      if verify_composition_gains(code, released) != inputs:
+        raise ValueError("released composition-gains sources differ from the rerun's")
+      if (released / "metrics.csv").read_bytes() != (rerun / "metrics.csv").read_bytes():
+        raise ValueError("composition-gains rerun metrics differ from the released ones")
+      for variant in COMPOSITION_GAINS_VARIANTS:
+        with np.load(released / (variant + ".npz")) as a, np.load(rerun / (variant + ".npz")) as b:
+          # F has no noiseless repeat: its first prediction slot is NaN, so NaNs compare equal.
+          if sorted(a.files) != sorted(b.files) or not all(
+            np.array_equal(a[k], b[k], equal_nan=a[k].dtype.kind == "f") for k in a.files
+          ):
+            raise ValueError("composition-gains rerun arrays differ from the released ones: " + variant)
+      source = released.resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    names = sorted(p.name for p in source.iterdir() if p.is_file())
+    if source != folder.resolve():
+      for name in names:
+        shutil.copyfile(source / name, folder / name)
+  return ["composition-gains/" + n for n in names], inputs
+
+
+# ------------------------------------------------- stage: gain-adjusted-training
+def _gain_adjusted_records(folder):
+  """Load the nine training records of a gain-adjusted folder, keyed by (arm, seed).
+
+  Returns each record with its checkpoint folder relative to the checkpoint root
+  (arm/seed/...), whether the record stored it absolute (the training script) or
+  relative (the released copy).
+  """
+  records = {}
+  for arm in GAIN_ADJUSTED_ARMS:
+    for seed in GAIN_ADJUSTED_SEEDS:
+      path = folder / "training" / f"{arm}-{seed}.json"
+      if not path.is_file():
+        raise ValueError("missing gain-adjusted training record: " + path.name)
+      record = json.loads(path.read_text())
+      if record["arm"] != arm or record["seed"] != seed:
+        raise ValueError("gain-adjusted training record mislabelled: " + path.name)
+      parts = Path(record["folder"]).parts
+      starts = [i for i in range(len(parts) - 1) if parts[i] == arm and parts[i + 1] == str(seed)]
+      if len(starts) != 1:
+        raise ValueError("gain-adjusted checkpoint folder not below arm/seed: " + path.name)
+      record["folder"] = str(Path(*parts[starts[0] :]))
+      records[arm, seed] = record
+  return records
+
+
+def verify_gain_adjusted(code, folder):
+  """Check a gain-adjusted-training result folder against the checkout and recompute its results.
+
+  The protocol's recorded source hashes (the script, the gain fit, the manifest,
+  the registry, the FCNN runtime control, the training set and the library
+  modules) must equal the checkout, and its fold gains must be the median over the
+  other fold's experiments of the mean OFF series gains (Cr, GABA, Glu; Gln and NAA
+  one). The nine records must carry these gains (one for control). From
+  predictions.npz, whose identities, labels and folds must follow from the
+  manifest, every MAE of metrics.csv and every test of results.json (exact
+  one-sided permutation p over the 20 splits of three adjusted against three
+  control seeds) is recomputed (1e-12), and the decision must follow from the GABA
+  p. Returns the source hashes with the checkpoint hashes.
+  """
+  missing = [n for n in ("protocol.json", *GAIN_ADJUSTED_RESULTS) if not (folder / n).is_file()]
+  if missing:
+    raise ValueError("incomplete gain-adjusted-training result: " + ", ".join(missing))
+  protocol = json.loads((folder / "protocol.json").read_text())
+  if (
+    protocol.get("arms") != list(GAIN_ADJUSTED_ARMS)
+    or protocol.get("seeds") != list(GAIN_ADJUSTED_SEEDS)
+    or protocol.get("folds") != {k: list(v) for k, v in GAIN_ADJUSTED_FOLDS.items()}
+    or protocol.get("metabolites") != METABOLITES
+  ):
+    raise ValueError("gain-adjusted protocol differs from the design")
+  sources = protocol["source_sha256"]
+  if "etc/gain_adjusted_training.py" not in sources or GAINS + "/series_gains.csv" not in sources:
+    raise ValueError("gain-adjusted source hashes lack a required input")
+  for name, digest in sources.items():
+    if sha256(child(code, name)) != digest:
+      raise ValueError("gain-adjusted input changed: " + name)
+  records = json.loads((code / "data/sim2real/paper-sim2real/benchmark_manifest.json").read_text())["records"]
+  experiment_of_series = {r["acquisition_series_id"]: r["experiment_id"] for r in records}
+  series = {}
+  with (code / GAINS / "series_gains.csv").open(newline="") as stream:
+    for r in csv.DictReader(stream):
+      if r["model"] == "OFF" and r["cohort"] == "all" and r["metabolite"] in COMPOSITION_GAINS_ADJUSTED:
+        if r["role"] == "free":
+          series.setdefault((experiment_of_series[r["series"]], r["metabolite"]), []).append(float(r["gain"]))
+  for fold, other in (("A", "B"), ("B", "A")):
+    expected = [
+      float(np.median([np.mean(series[e, m]) for e in GAIN_ADJUSTED_FOLDS[other] if (e, m) in series]))
+      if m in COMPOSITION_GAINS_ADJUSTED
+      else 1.0
+      for m in METABOLITES
+    ]
+    if not np.allclose(protocol["gains"][fold], expected, atol=1e-12, rtol=0):
+      raise ValueError("gain-adjusted fold gains differ from the gain fit: " + fold)
+  trained = _gain_adjusted_records(folder)
+  for (arm, _), record in trained.items():
+    gains = [1.0] * len(METABOLITES) if arm == "control" else protocol["gains"][arm[-1]]
+    if record["gains"] != gains:
+      raise ValueError("gain-adjusted record gains differ from the protocol: " + arm)
+  with np.load(folder / "predictions.npz", allow_pickle=False) as z:
+    arrays = {k: z[k] for k in z.files}
+  names = {"creatine": "Cr", "gaba": "GABA", "glutamine": "Gln", "glutamate": "Glu", "n-acetylaspartate": "NAA"}
+  labels = {r["spectrum_id"]: np.asarray([r["concentrations_mM"].get(n, 0) for n in names], float) for r in records}
+  experiment = {r["spectrum_id"]: r["experiment_id"] for r in records}
+  ids = arrays["id"].tolist()
+  if len(ids) != len(labels) or set(ids) != set(labels):
+    raise ValueError("gain-adjusted phantom identities differ from the manifest")
+  truth = np.asarray([labels[s] / labels[s].max() for s in ids])
+  fold = np.asarray(["A" if experiment[s] in GAIN_ADJUSTED_FOLDS["A"] else "B" for s in ids])
+  if not np.array_equal(arrays["truth"], truth) or not np.array_equal(arrays["fold"], fold):
+    raise ValueError("gain-adjusted labels or folds differ from the manifest")
+  if not all(experiment[s] in GAIN_ADJUSTED_FOLDS[f] for s, f in zip(ids, fold, strict=True)):
+    raise ValueError("gain-adjusted folds do not partition the experiments")
+  gain = np.asarray([protocol["gains"][f] for f in fold])
+  sets = {("released", "0"): arrays["released"], ("released-corrected", "0"): arrays["released"] / gain}
+  for seed in GAIN_ADJUSTED_SEEDS:
+    control = arrays[f"control_{seed}"]
+    sets["control", str(seed)] = control
+    sets["adjusted", str(seed)] = np.where(
+      (fold == "A")[:, None], arrays[f"adjusted-A_{seed}"], arrays[f"adjusted-B_{seed}"]
+    )
+    sets["control-corrected", str(seed)] = control / gain
+  mae = {}
+  for key, prediction in sets.items():
+    err = np.abs(prediction / prediction.max(axis=1, keepdims=True) - truth)
+    for scope, mask in (("all", np.ones(len(ids), bool)), ("A", fold == "A"), ("B", fold == "B")):
+      for j, m in enumerate((*METABOLITES, "Overall")):
+        mae[(*key, scope, m)] = float(err[mask].mean() if m == "Overall" else err[mask, j].mean())
+  with (folder / "metrics.csv").open(newline="") as stream:
+    rows = list(csv.DictReader(stream))
+  if len(rows) != len(mae) or {(r["set"], r["seed"], r["fold"], r["metabolite"]) for r in rows} != set(mae):
+    raise ValueError("gain-adjusted metrics.csv rows incomplete")
+  for r in rows:
+    if abs(float(r["mae"]) - mae[r["set"], r["seed"], r["fold"], r["metabolite"]]) > 1e-12:
+      raise ValueError("gain-adjusted MAE differs from the raw predictions: " + str(r))
+  result = json.loads((folder / "results.json").read_text())
+  if not 0 <= result["gate_max_abs_difference"] <= result["gate_tolerance"]:
+    raise ValueError("gain-adjusted gate failed")
+  for m in (*METABOLITES, "Overall"):
+    adjusted = np.asarray([mae["adjusted", str(s), "all", m] for s in GAIN_ADJUSTED_SEEDS])
+    control = np.asarray([mae["control", str(s), "all", m] for s in GAIN_ADJUSTED_SEEDS])
+    pooled = np.r_[adjusted, control]
+    observed = control.mean() - adjusted.mean()
+    splits = []
+    for picked in itertools.combinations(range(len(pooled)), len(adjusted)):
+      chosen = np.zeros(len(pooled), bool)
+      chosen[list(picked)] = True
+      splits.append(pooled[~chosen].mean() - pooled[chosen].mean())
+    p = float(np.mean(np.asarray(splits) >= observed - 1e-15))
+    test = result["tests"][m]
+    if (
+      not np.allclose(test["adjusted"], adjusted, atol=1e-12, rtol=0)
+      or not np.allclose(test["control"], control, atol=1e-12, rtol=0)
+      or abs(test["difference_of_means"] + observed) > 1e-12
+      or test["p_one_sided"] != p
+    ):
+      raise ValueError("gain-adjusted test differs from the raw predictions: " + m)
+  if result["decision_gaba_improved"] != (result["tests"]["GABA"]["p_one_sided"] <= GAIN_ADJUSTED_ALPHA):
+    raise ValueError("gain-adjusted decision does not follow from the GABA test")
+  checkpoints = {f"{arm}/{seed}": r["checkpoint_sha256"] for (arm, seed), r in trained.items()}
+  return dict(sources) | {"checkpoint:" + k: v for k, v in sorted(checkpoints.items())}
+
+
+def stage_gain_adjusted_training(code, out, python, source=None, models=None):
+  """Rerun the evaluation of etc/gain_adjusted_training.py and package gain-adjusted-training/*.
+
+  Paper consumer: render_gain_adjusted.py (tables/gain_adjusted_rows.tex,
+  constants/gain_adjusted_macros.tex), which renders the phantom MAEs of the
+  control, cross-fitted adjusted and post-hoc corrected FCNN sets and the
+  pre-specified test.
+
+  Training is not rerun (GPU, about 2 h per checkpoint). The source is --gain-adjusted
+  (a finished script folder) or else the released GAIN_ADJUSTED folder. Its
+  protocol and nine training records are copied to a temporary folder with the
+  checkpoint folders resolved, and the script's evaluate step reruns there on the CPU
+  (--python, DECOMPOSITION_THREADS); it checks every checkpoint hash against its
+  record and gates on the released FCNN. Without --gain-adjusted-models the
+  checkpoints are resolved by their SHA-256 through ALTERNATIVES (data/model-dist).
+  Both the rerun and the source are checked
+  with verify_gain_adjusted; metrics.csv and results.json must be byte identical
+  and the arrays of predictions.npz equal. The source's protocol.json, results
+  and training records (checkpoint folders relative to the checkpoint root) are
+  written below --outdir.
+  """
+  released = code / GAIN_ADJUSTED
+  source = (source or released).resolve()
+  folder = out / "gain-adjusted-training"
+  trained = _gain_adjusted_records(source)
+  with tempfile.TemporaryDirectory(prefix="gain-adjusted-") as tmp:
+    rerun = Path(tmp) / "result"
+    (rerun / "training").mkdir(parents=True)
+    shutil.copyfile(source / "protocol.json", rerun / "protocol.json")
+    for (arm, seed), record in trained.items():
+      local = dict(record, folder=str(checkpoint_folder(code, models, record["folder"], record["checkpoint_sha256"])))
+      (rerun / "training" / f"{arm}-{seed}.json").write_text(json.dumps(local, indent=2) + "\n")
+    subprocess.run(  # noqa: S603
+      [python, str(code / "etc/gain_adjusted_training.py"), "evaluate", "--out", str(rerun)],
+      check=True,
+      cwd=tmp,
+      env=cpu_env(code),
+      stdout=subprocess.DEVNULL,
+    )
+    for (arm, seed), record in trained.items():  # the checks expect folders relative to the checkpoint root
+      (rerun / "training" / f"{arm}-{seed}.json").write_text(json.dumps(record, indent=2) + "\n")
+    inputs = verify_gain_adjusted(code, rerun)
+    if verify_gain_adjusted(code, source) != inputs:
+      raise ValueError("gain-adjusted sources differ from the rerun's")
+    compare_rerun("gain-adjusted", source, rerun, GAIN_ADJUSTED_RESULTS)
+  (folder / "training").mkdir(parents=True, exist_ok=True)
+  names = ["protocol.json", *GAIN_ADJUSTED_RESULTS]
+  if source != folder.resolve():
+    for name in names:
+      shutil.copyfile(source / name, folder / name)
+  for (arm, seed), record in trained.items():
+    name = f"training/{arm}-{seed}.json"
+    (folder / name).write_text(json.dumps(record, indent=2) + "\n")
+    names.append(name)
+  return ["gain-adjusted-training/" + n for n in sorted(names)], inputs
+
+
+def checkpoint_folder(code, models, folder, digest):
+  """Return a checkpoint run folder: below models if given, else from ALTERNATIVES by its SHA-256."""
+  if models is not None:
+    return models.resolve() / folder
+  matches = [
+    e for e in json.loads((code / ALTERNATIVES).read_text())["checkpoints"] if e["checkpoint_sha256"] == digest
+  ]
+  if len(matches) != 1:
+    raise ValueError("checkpoint not listed once in " + ALTERNATIVES + ": " + digest)
+  return (code / matches[0]["checkpoint_path"]).parent
+
+
+def cpu_env(code):
+  """Return the environment of a CPU rerun of a TensorFlow evaluation (DECOMPOSITION_THREADS)."""
+  env = dict(os.environ)
+  env["PYTHONPATH"] = os.pathsep.join([str(code), *filter(None, [env.get("PYTHONPATH")])])
+  env.update(DECOMPOSITION_THREADS)
+  env["CUDA_VISIBLE_DEVICES"] = "-1"
+  env.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+  env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+  env.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
+  return env
+
+
+def _without_packages(value, found):
+  """Copy of a parsed JSON value without its "packages" entries, which are collected in found."""
+  if isinstance(value, dict):
+    if "packages" in value:
+      found.append(value["packages"])
+    return {k: _without_packages(v, found) for k, v in value.items() if k != "packages"}
+  if isinstance(value, list):
+    return [_without_packages(v, found) for v in value]
+  return value
+
+
+def compare_rerun(name, source, rerun, files):
+  """Require identical CSV/JSON results and equal arrays in the .npz results.
+
+  CSV files must be byte-identical. JSON files must be identical apart from the recorded
+  package versions ("packages" entries), so a rerun under other library versions than
+  requirements.txt pins is checked on its results; differing versions are reported as a warning.
+  With the same versions recorded, JSON files must be byte-identical as well.
+  NaN counts as equal to NaN in floating-point arrays (missing noiseless spectra are stored as NaN).
+  """
+  for result in files:
+    if result.endswith(".json"):
+      found_source, found_rerun = [], []
+      a = json.dumps(_without_packages(json.loads((source / result).read_text()), found_source), indent=2)
+      b = json.dumps(_without_packages(json.loads((rerun / result).read_text()), found_rerun), indent=2)
+      if a != b or (found_source == found_rerun and (source / result).read_bytes() != (rerun / result).read_bytes()):
+        raise ValueError(name + " rerun differs from the source: " + result)
+      if found_source != found_rerun:
+        print(
+          f"warning: {name} {result} reproduced with other package versions: "
+          f"{json.dumps(found_rerun)} instead of {json.dumps(found_source)}",
+          file=sys.stderr,
+        )
+    elif result.endswith(".npz"):
+      with np.load(source / result) as a, np.load(rerun / result) as b:
+        if sorted(a.files) != sorted(b.files) or not all(
+          a[k].dtype == b[k].dtype and np.array_equal(a[k], b[k], equal_nan=a[k].dtype.kind in "fc") for k in a.files
+        ):
+          raise ValueError(name + " rerun differs from the source: " + result)
+    elif (source / result).read_bytes() != (rerun / result).read_bytes():
+      raise ValueError(name + " rerun differs from the source: " + result)
+
+
+def _seed_records(folder):
+  """Load the protocol and the trained-seed records of a seed-replication folder.
+
+  One record per model, regime and seed that the protocol does not reuse; each
+  checkpoint folder must be relative to the checkpoint root (model/regime/seed/...).
+  """
+  protocol = json.loads((folder / "protocol.json").read_text())
+  records = {}
+  for m in protocol["models"]:
+    for r in protocol["regimes"]:
+      for seed in protocol["seeds"]:
+        if f"{m}/{r}/{seed}" in protocol["reused"]:
+          continue
+        path = folder / "training" / f"{m}-{r}-{seed}.json"
+        if not path.is_file():
+          raise ValueError("missing seed-replication training record: " + path.name)
+        record = json.loads(path.read_text())
+        if (record["model"], record["regime"], record["seed"]) != (m, r, seed):
+          raise ValueError("seed-replication training record mislabelled: " + path.name)
+        if Path(record["folder"]).is_absolute() or Path(record["folder"]).parts[:3] != (m, r, str(seed)):
+          raise ValueError("seed-replication checkpoint folder not below model/regime/seed: " + path.name)
+        records[m, r, seed] = record
+  names = {p.name for p in (folder / "training").glob("*.json")}
+  if names != {f"{m}-{r}-{s}.json" for m, r, s in records}:
+    raise ValueError("seed-replication training records differ from the protocol")
+  return protocol, records
+
+
+def _resolved_seed_folder(code, source, target, models, gain_models):
+  """Copy a seed-replication protocol and records to target with absolute checkpoint folders."""
+  protocol, records = _seed_records(source)
+  (target / "training").mkdir(parents=True)
+  local = json.loads((source / "protocol.json").read_text())
+  for info in local["reused"].values():
+    info["folder"] = str(checkpoint_folder(code, gain_models, info["folder"], info["checkpoint_sha256"]))
+  (target / "protocol.json").write_text(json.dumps(local, indent=2) + "\n")
+  for (m, r, seed), record in records.items():
+    resolved = dict(record, folder=str(checkpoint_folder(code, models, record["folder"], record["checkpoint_sha256"])))
+    (target / "training" / f"{m}-{r}-{seed}.json").write_text(json.dumps(resolved, indent=2) + "\n")
+  return protocol, records
+
+
+def stage_seed_replication(code, out, python, source=None, models=None, gain_models=None):
+  """Rerun the evaluation of etc/seed_replication.py and package seed-replication/*.
+
+  Paper consumer: compare_seed_checkpoints.py (seed-averaged primary comparisons,
+  checkpoint robustness, augmentation tests and the seed-replication table).
+
+  Training is not rerun (GPU). The source is --seed-replication (a finished script
+  folder) or else the released SEED_REPLICATION folder. Its protocol and training
+  records are copied to a temporary folder with every checkpoint folder made
+  absolute: the trained seeds below --seed-models and the reused FCNN control seeds
+  below --gain-adjusted-models, else all by SHA-256 through ALTERNATIVES. The
+  script's evaluate step reruns there on the CPU (DECOMPOSITION_THREADS); it checks
+  the protocol's source hashes and every checkpoint hash, and gates on the released
+  predictions. The protocol's released hashes must equal the registry; metrics.csv
+  and results.json must be byte identical and the arrays of predictions.npz equal.
+  """
+  source = (source or code / SEED_REPLICATION).resolve()
+  folder = out / "seed-replication"
+  registry = {(e["paper_name"], e["regime"]): e for e in json.loads((code / REGISTRY).read_text())["instances"]}
+  with tempfile.TemporaryDirectory(prefix="seed-replication-") as tmp:
+    rerun = Path(tmp) / "result"
+    protocol, records = _resolved_seed_folder(code, source, rerun, models, gain_models)
+    for key, digest in protocol["released"].items():
+      if registry[tuple(key.split("/"))]["checkpoint_sha256"] != digest:
+        raise ValueError("seed-replication released checkpoint differs from the registry: " + key)
+    subprocess.run(  # noqa: S603
+      [python, str(code / "etc/seed_replication.py"), "evaluate", "--out", str(rerun), "--models", tmp],
+      check=True,
+      cwd=tmp,
+      env=cpu_env(code),
+      stdout=subprocess.DEVNULL,
+    )
+    compare_rerun("seed-replication", source, rerun, SEED_REPLICATION_RESULTS)
+  (folder / "training").mkdir(parents=True, exist_ok=True)
+  names = ["protocol.json", *SEED_REPLICATION_RESULTS]
+  if source != folder.resolve():
+    for name in names:
+      shutil.copyfile(source / name, folder / name)
+  for (m, r, seed), record in records.items():
+    name = f"training/{m}-{r}-{seed}.json"
+    (folder / name).write_text(json.dumps(record, indent=2) + "\n")
+    names.append(name)
+  checkpoints = {f"{m}/{r}/{s}": rec["checkpoint_sha256"] for (m, r, s), rec in records.items()}
+  checkpoints |= {k: v["checkpoint_sha256"] for k, v in protocol["reused"].items()}
+  inputs = dict(protocol["source_sha256"]) | {"checkpoint:" + k: v for k, v in sorted(checkpoints.items())}
+  return ["seed-replication/" + n for n in sorted(names)], inputs
+
+
+def stage_measured_basis_training(
+  code, out, python, source=None, models=None, seeds=None, seed_models=None, gain_models=None
+):
+  """Rerun the evaluation of etc/measured_basis_training.py and package measured-basis-training/*.
+
+  Not consumed by the paper's tables: FCNN trained on the calibrated measured basis
+  against the same FCNN trained on the FID-A basis (the fixed seeds of
+  seed-replication), on the phantoms and both composition-matched simulations.
+
+  Training is not rerun (GPU). The source is --measured-basis (a finished script
+  folder) or else the released MEASURED_BASIS folder; its records are copied with
+  absolute checkpoint folders (below --measured-basis-models, else through
+  ALTERNATIVES). The FID-A seeds come from the seed-replication source (--seed-replication
+  or the released SEED_REPLICATION), resolved as in stage seed-replication; the
+  script's SEED_REPLICATION constant is redirected to that copy
+  (MEASURED_BASIS_RUNNER), the script itself is unchanged. The evaluate step reruns
+  on the CPU and checks the protocol's source hashes and every checkpoint hash;
+  metrics.csv and results.json must be byte identical and the arrays of
+  predictions.npz equal.
+  """
+  source = (source or code / MEASURED_BASIS).resolve()
+  seed_source = (seeds or code / SEED_REPLICATION).resolve()
+  folder = out / "measured-basis-training"
+  protocol = json.loads((source / "protocol.json").read_text())
+  records = {}
+  for seed in protocol["seeds"]:
+    record = json.loads((source / "training" / f"measured-{seed}.json").read_text())
+    if record["arm"] != "measured" or record["seed"] != seed or Path(record["folder"]).is_absolute():
+      raise ValueError("measured-basis training record mislabelled: " + str(seed))
+    records[seed] = record
+  if {p.name for p in (source / "training").glob("*.json")} != {f"measured-{s}.json" for s in records}:
+    raise ValueError("measured-basis training records differ from the protocol")
+  with tempfile.TemporaryDirectory(prefix="measured-basis-") as tmp:
+    rerun = Path(tmp) / "result"
+    (rerun / "training").mkdir(parents=True)
+    shutil.copyfile(source / "protocol.json", rerun / "protocol.json")
+    for seed, record in records.items():
+      resolved = dict(
+        record, folder=str(checkpoint_folder(code, models, record["folder"], record["checkpoint_sha256"]))
+      )
+      (rerun / "training" / f"measured-{seed}.json").write_text(json.dumps(resolved, indent=2) + "\n")
+    seed_copy = Path(tmp) / "seed-replication"
+    _resolved_seed_folder(code, seed_source, seed_copy, seed_models, gain_models)
+    subprocess.run(  # noqa: S603
+      [python, "-c", MEASURED_BASIS_RUNNER, str(code / "etc"), str(seed_copy), str(rerun)],
+      check=True,
+      cwd=tmp,
+      env=cpu_env(code),
+      stdout=subprocess.DEVNULL,
+    )
+    compare_rerun("measured-basis", source, rerun, MEASURED_BASIS_RESULTS[:3])
+  (folder / "training").mkdir(parents=True, exist_ok=True)
+  names = ["protocol.json", *MEASURED_BASIS_RESULTS]
+  if source != folder.resolve():
+    for name in names:
+      shutil.copyfile(source / name, folder / name)
+  for seed, record in records.items():
+    name = f"training/measured-{seed}.json"
+    (folder / name).write_text(json.dumps(record, indent=2) + "\n")
+    names.append(name)
+  checkpoints = {f"measured/{s}": r["checkpoint_sha256"] for s, r in records.items()}
+  inputs = dict(protocol["source_sha256"]) | {"checkpoint:" + k: v for k, v in sorted(checkpoints.items())}
+  return ["measured-basis-training/" + n for n in sorted(names)], inputs
+
+
+def stage_rerun_evaluate(code, out, python, script, released, results, source=None, runs=False):
+  """Rerun the evaluate step of an etc/ script on its finished folder and package the folder.
+
+  Used by stages phase-corrected-inference (etc/phase_corrected_inference.py: the
+  fixed checkpoints on zero-order phase-corrected phantom spectra),
+  alternative-variants (etc/alternative_variants.py: the fixed and augmented
+  checkpoints on the composition-matched variants A-F), phantom-finetune
+  (etc/phantom_finetune.py: leave-one-experiment-out fine-tuning on the phantoms)
+  and sensitivity-checks (etc/sensitivity_checks.py: descriptive checks of the
+  fine-tuning, the metric, the GABA slopes and the YAE DIFF input).
+  The source is the given finished folder or else the released one. Its protocol
+  (and, with runs, the runs/*.json and runs/*.npz of the fine-tuning; training is
+  not rerun, GPU) is copied to a temporary folder, where the script's evaluate step
+  reruns on the CPU (DECOMPOSITION_THREADS); the script checks the protocol's
+  source hashes and every checkpoint hash and gates on the released predictions.
+  The CSV and JSON results must be byte identical and the arrays of .npz results
+  equal.
+  """
+  source = (source or code / released).resolve()
+  name = Path(released).name
+  folder = out / name
+  names = ["protocol.json", *results]
+  if runs:
+    protocol = json.loads((source / "protocol.json").read_text())
+    expected = {
+      f"runs/{m}-{seed}-{fold}{suffix}"
+      for m in protocol["models"]
+      for seed in protocol["start_checkpoints"]
+      for fold in protocol["folds"]
+      for suffix in (".json", ".npz")
+    }
+    if {f"runs/{p.name}" for p in (source / "runs").iterdir()} != expected:
+      raise ValueError(name + " runs differ from the protocol")
+    names += sorted(expected)
+  with tempfile.TemporaryDirectory(prefix=name + "-") as tmp:
+    rerun = Path(tmp) / "result"
+    (rerun / "runs").mkdir(parents=True)
+    shutil.copyfile(source / "protocol.json", rerun / "protocol.json")
+    for n in names[1 + len(results) :]:
+      shutil.copyfile(source / n, rerun / n)
+    subprocess.run(  # noqa: S603
+      [python, str(code / script), "evaluate", "--out", str(rerun)],
+      check=True,
+      cwd=tmp,
+      env=cpu_env(code),
+      stdout=subprocess.DEVNULL,
+    )
+    compare_rerun(name, source, rerun, results)
+  if source != folder.resolve():
+    for n in names:
+      (folder / n).parent.mkdir(parents=True, exist_ok=True)
+      shutil.copyfile(source / n, folder / n)
+  inputs = dict(json.loads((source / "protocol.json").read_text())["source_sha256"])
+  return [f"{name}/{n}" for n in sorted(names)], inputs
+
+
 # ------------------------------------------------------------------ stage: cnn
 def stage_cnn(code, out):
   """Write cnn-selection/simple_grid_ranked.csv: the ranked simple-CNN grid search.
@@ -1478,7 +2235,7 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   parser.add_argument("--code-root", type=Path, default=CODE_ROOT, help="MRSNet checkout with its data repositories")
   parser.add_argument(
-    "--outdir", type=Path, default=None, help="output folder (default: CODE_ROOT/data/sim2real/paper-gaba-phantom)"
+    "--outdir", type=Path, default=None, help="output folder (default: CODE_ROOT/data/sim2real/paper-sim2real)"
   )
   parser.add_argument(
     "--stage",
@@ -1510,9 +2267,65 @@ def main():
   parser.add_argument(
     "--gains-python-path", help="extra PYTHONPATH entries (after the checkout) for --gains-python in stage gains"
   )
+  parser.add_argument(
+    "--gain-adjusted",
+    type=Path,
+    help="finished etc/gain_adjusted_training.py folder for stage gain-adjusted-training (default: the released "
+    + GAIN_ADJUSTED
+    + ")",
+  )
+  parser.add_argument(
+    "--gain-adjusted-models",
+    type=Path,
+    help="--models folder of etc/gain_adjusted_training.py (default: resolve the checkpoints through "
+    + ALTERNATIVES
+    + ")",
+  )
+  parser.add_argument(
+    "--seed-replication",
+    type=Path,
+    help="finished etc/seed_replication.py folder (default: the released " + SEED_REPLICATION + ")",
+  )
+  parser.add_argument(
+    "--seed-models",
+    type=Path,
+    help="--models folder of etc/seed_replication.py (default: resolve the checkpoints through " + ALTERNATIVES + ")",
+  )
+  parser.add_argument(
+    "--measured-basis",
+    type=Path,
+    help="finished etc/measured_basis_training.py folder (default: the released " + MEASURED_BASIS + ")",
+  )
+  parser.add_argument(
+    "--phase-corrected",
+    type=Path,
+    help="finished etc/phase_corrected_inference.py folder (default: the released " + PHASE_CORRECTED + ")",
+  )
+  parser.add_argument(
+    "--alternative-variants",
+    type=Path,
+    help="finished etc/alternative_variants.py folder (default: the released " + ALTERNATIVE_VARIANTS + ")",
+  )
+  parser.add_argument(
+    "--phantom-finetune",
+    type=Path,
+    help="finished etc/phantom_finetune.py folder with runs/ (default: the released " + PHANTOM_FINETUNE + ")",
+  )
+  parser.add_argument(
+    "--sensitivity-checks",
+    type=Path,
+    help="finished etc/sensitivity_checks.py folder (default: the released " + SENSITIVITY_CHECKS + ")",
+  )
+  parser.add_argument(
+    "--measured-basis-models",
+    type=Path,
+    help="--models folder of etc/measured_basis_training.py (default: resolve the checkpoints through "
+    + ALTERNATIVES
+    + ")",
+  )
   args = parser.parse_args()
   code = args.code_root.resolve()
-  out = (args.outdir or code / "data/sim2real/paper-gaba-phantom").resolve()
+  out = (args.outdir or code / "data/sim2real/paper-sim2real").resolve()
   if not (code / REGISTRY).is_file():
     raise SystemExit("not an MRSNet checkout with data/model-dist: " + str(code))
   matched = args.composition_matched is not None or args.run_composition_matched
@@ -1526,6 +2339,14 @@ def main():
     *(["composition"] if matched else []),
     *(["decomposition"] if decomposed else []),
     "gains",
+    *(["composition-gains"] if (code / COMPOSITION_GAINS).is_dir() else []),
+    *(["gain-adjusted-training"] if (code / GAIN_ADJUSTED).is_dir() else []),
+    *(["seed-replication"] if (code / SEED_REPLICATION).is_dir() else []),
+    *(["measured-basis-training"] if (code / MEASURED_BASIS).is_dir() else []),
+    *(["phase-corrected-inference"] if (code / PHASE_CORRECTED).is_dir() else []),
+    *(["alternative-variants"] if (code / ALTERNATIVE_VARIANTS).is_dir() else []),
+    *(["phantom-finetune"] if (code / PHANTOM_FINETUNE).is_dir() else []),
+    *(["sensitivity-checks"] if (code / SENSITIVITY_CHECKS).is_dir() else []),
   ]
   if "composition" in stages and not matched:
     raise SystemExit("stage composition needs --composition-matched DIR or --run-composition-matched")
@@ -1551,6 +2372,60 @@ def main():
     ),
     "decomposition": lambda: stage_decomposition(code, out, args.decomposition, args.run_decomposition, args.python),
     "gains": lambda: stage_gains(code, out, args.gains_python or args.python, args.gains_python_path),
+    "composition-gains": lambda: stage_composition_gains(code, out, args.python),
+    "gain-adjusted-training": lambda: stage_gain_adjusted_training(
+      code, out, args.python, args.gain_adjusted, args.gain_adjusted_models
+    ),
+    "seed-replication": lambda: stage_seed_replication(
+      code, out, args.python, args.seed_replication, args.seed_models, args.gain_adjusted_models
+    ),
+    "measured-basis-training": lambda: stage_measured_basis_training(
+      code,
+      out,
+      args.python,
+      args.measured_basis,
+      args.measured_basis_models,
+      args.seed_replication,
+      args.seed_models,
+      args.gain_adjusted_models,
+    ),
+    "phase-corrected-inference": lambda: stage_rerun_evaluate(
+      code,
+      out,
+      args.python,
+      "etc/phase_corrected_inference.py",
+      PHASE_CORRECTED,
+      PHASE_CORRECTED_RESULTS,
+      args.phase_corrected,
+    ),
+    "alternative-variants": lambda: stage_rerun_evaluate(
+      code,
+      out,
+      args.python,
+      "etc/alternative_variants.py",
+      ALTERNATIVE_VARIANTS,
+      ALTERNATIVE_VARIANTS_RESULTS,
+      args.alternative_variants,
+    ),
+    "phantom-finetune": lambda: stage_rerun_evaluate(
+      code,
+      out,
+      args.python,
+      "etc/phantom_finetune.py",
+      PHANTOM_FINETUNE,
+      PHANTOM_FINETUNE_RESULTS,
+      args.phantom_finetune,
+      runs=True,
+    ),
+    "sensitivity-checks": lambda: stage_rerun_evaluate(
+      code,
+      out,
+      args.python,
+      "etc/sensitivity_checks.py",
+      SENSITIVITY_CHECKS,
+      SENSITIVITY_CHECKS_RESULTS,
+      args.sensitivity_checks,
+    ),
   }
   repositories = ("benchmark", "model-dist", "model-yae", "model-cnn", "model-extra")
   for stage in STAGES:

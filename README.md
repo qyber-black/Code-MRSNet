@@ -464,10 +464,12 @@ Released versions:
 * v2.1.1 - checkpoint restoration, input-channel and basis-solver fixes,
   separate evaluation normalisation, robust basis-linewidth fitting and
   updated distributed models and results.
-* v2.1.2 - scripts in `etc/` reproducing the result data of the GABA phantom
-  benchmark paper from the distributed models and basis.
-* v2.1.3 - composition-matched gap decomposition (`etc/composition_matched_decomposition.py`)
-  and its stage in the paper data generator.
+* v2.1.2 - scripts in `etc/` reproducing the result data of the sim2real
+  paper from the distributed models and basis.
+* v2.1.3 - composition-matched gap decomposition and metabolite gain fit in `etc/` and
+  their stages in the paper data generator.
+* v2.1.4 - further sim2real analyses in `etc/` and their stages in the paper data
+  generator, now `etc/paper_sim2real.py`; alternative checkpoints in `data/model-dist`.
 
 ## Locations
 
@@ -498,7 +500,7 @@ For any general enquiries relating to this project, [send an e-mail](mailto:gitl
 
 ## Citation
 
-Z Ma, M Chandler, SM Shermer, FC Langbein. **Code - MRSNet**. Version 2.1.3. Software, 2026.
+Z Ma, M Chandler, SM Shermer, FC Langbein. **Code - MRSNet**. Version 2.1.4. Software, 2026.
 [[DEV:https://qyber.black/mrs/code-mrsnet]](https://qyber.black/mrs/code-mrsnet)
 [[MIRROR:https://github.com/qyber-black/code-mrsnet]](https://github.com/qyber-black/code-mrsnet)
 

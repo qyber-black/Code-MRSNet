@@ -7,7 +7,7 @@
 
 r"""Fit one signal gain per metabolite, relative to NAA, to the 144 GABA phantom spectra.
 
-Descriptive data for the GABA phantom paper (Z Ma, SM Shermer, O Karakus,
+Descriptive data for the sim2real paper (Z Ma, SM Shermer, O Karakus,
 FC Langbein, MELBA submission, 2026). The released effective-linewidth fit
 (data/sim2real/linewidth/basis-mixture-off) matches each phantom OFF magnitude
 spectrum with its known-composition FID-A mixture and one common amplitude.
@@ -89,7 +89,7 @@ in data/basis-dist (BASIS_SHA256), the released linewidth table
 (PHANTOM_SHA256) and the decomposition protocol (water-suppression list). No
 simulation of a basis, no TensorFlow.
 
-Outputs (--outdir, default data/sim2real/paper-gaba-phantom/metabolite-gains):
+Outputs (--outdir, default data/sim2real/paper-sim2real/metabolite-gains):
 series_gains.csv, per_spectrum.csv, recovery.csv, gate1.json, protocol.json and
 README.md. All but protocol.json (runtime) are byte-identical between runs with
 the same packages, BLAS and THREADS.
@@ -140,12 +140,12 @@ SIZES = {
   "E11": 8,
   "E14": 11,
 }
-DEFAULT_OUT = "data/sim2real/paper-gaba-phantom/metabolite-gains"
-MANIFEST = "data/sim2real/paper-gaba-phantom/benchmark_manifest.json"
+DEFAULT_OUT = "data/sim2real/paper-sim2real/metabolite-gains"
+MANIFEST = "data/sim2real/paper-sim2real/benchmark_manifest.json"
 SEQUENCES = "data/benchmark/benchmark_sequences.json"
 LINEWIDTH_CSV = "data/sim2real/linewidth/basis-mixture-off/linewidth_per_spectrum.csv"
 LINEWIDTH_CSV_SHA256 = "6fce6e458a3af7922edf69bf64c091b08abd722a556df14e31d6a120e16ac364"
-DECOMPOSITION_PROTOCOL = "data/sim2real/paper-gaba-phantom/composition-decomposition/protocol.json"
+DECOMPOSITION_PROTOCOL = "data/sim2real/paper-sim2real/composition-decomposition/protocol.json"
 PHANTOM = (
   "data/model-dist/qnet_default/Cr-GABA-Gln-Glu-NAA/megapress/edit_off-edit_on/real/sum/16/2000/"
   "fid-a-2d_2000_4096_siemens_123.23_2.0_Cr-GABA-Gln-Glu-NAA_megapress_sobol_1.0-adc_normal-0.0-0.03_100000-1/"

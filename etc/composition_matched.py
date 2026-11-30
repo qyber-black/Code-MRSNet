@@ -5,7 +5,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Frank C Langbein
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-r"""Rerun or verify the composition-matched simulation control of the GABA phantom paper.
+r"""Rerun or verify the composition-matched simulation control of the sim2real paper.
 
 Z Ma, SM Shermer, O Karakus, FC Langbein (MELBA submission, 2026); the
 control is its Table "tab:transfer_mae" and the fold ranges in its abstract.
