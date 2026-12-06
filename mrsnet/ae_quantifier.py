@@ -15,6 +15,7 @@ import io
 import json
 import os
 import sys
+import types
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -28,6 +29,20 @@ try:
   from keras.saving import register_keras_serializable
 except Exception:
   from tensorflow.keras.utils import register_keras_serializable
+
+
+def _install_keras_functional_compat():
+  """Allow loading Keras 3-style .keras files in the TF/Keras 2.15 environment."""
+  if "keras.src.models.functional" in sys.modules:
+    return
+  try:
+    from keras.src.engine import functional as engine_functional
+  except Exception:
+    return
+  shim = types.ModuleType("keras.src.models.functional")
+  shim.Functional = engine_functional.Functional
+  sys.modules["keras.src.models.functional"] = shim
+
 
 from mrsnet.cfg import Cfg
 from mrsnet.cnn import TimeHistory
@@ -786,6 +801,7 @@ class AutoencoderQuantifier:
       # If querying GPUs fails, fall back silently – load_model below will decide.
       pass
 
+    _install_keras_functional_compat()
     model.caeq = load_model(
         os.path.join(path, "model.keras"),
         custom_objects={"FCAutoEncQuant": FCAutoEncQuant, "adaptive_huber_loss": adaptive_huber_loss},

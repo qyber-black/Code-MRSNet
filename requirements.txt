@@ -19,12 +19,13 @@ pyfftw==0.15.1
 lmfit==1.3.4
 emcee==3.1.6
 threadpoolctl==3.8.0
+scikit-learn==1.9.1
 
 # ML and optimization
 tensorflow==2.21.0
 optuna==5.1.0
 pygad==3.9.2
-# optuna's GPSampler, used by model selection, needs torch (it falls back to TPE without).
+# torch runs the CycleGAN (mrsnet/gan_torch, models/) and optuna's GPSampler for model selection.
 # Newer torch pulls a triton that aborts when imported after tensorflow 2.21.0 (triton 3.7.1
 # with torch 2.13.0, triton 3.9.0 with torch 2.15.0); torch 2.8.0 (triton 3.4.0) does not.
 torch==2.8.0
@@ -37,6 +38,9 @@ screeninfo==0.8.1
 sobol_seq==0.2.0
 
 # Optional
+# python-docx        report scripts in models/cyclegan/GAN_check/analysis (make_*_report.py)
+# mapvbvd            Siemens twix reader for probe_roi_water_reference_qc.py
+# pytest             tests/
 # gpyopt==1.2.6       model selection uses it if installed, otherwise optuna
 # pygamma>=4.3.4      PyGamma basis simulation
 # Model diagrams (keras plot_model) also need the graphviz programs (dot) installed.

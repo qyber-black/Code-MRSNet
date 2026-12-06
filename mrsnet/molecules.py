@@ -26,6 +26,7 @@ NAMES = {
   'xGABA4': ['xGABA4'],
   'xGABA5': ['xGABA5'],
   'xGABA6': ['xGABA6'],
+  'Glycerophosphocholine': ['GPC'],
   'Glutamate': ['Glu'],
   'xGlutamate_1': ['xGlu1'],
   'xGlutamate_2': ['xGlu2'],
@@ -42,10 +43,11 @@ NAMES = {
   'xN-Acetylaspartate_1': ['xNAA1'],
   'N-Acetylaspartylglutamic': ['NAAG'],
   'NAAG-truncated-siemens': ['NAAG-SIE'],
-  'Phosphocreatine': ['PCr', 'pch'],
+  'Phosphocholine': ['PCh'],
+  'Phosphocreatine': ['PCr'],
   'Scyllo-Inositol': ['scyllo'],
   'Taurine': ['Tau'],
-  'Formate': ['formate']
+  'Formate': ['formate'],
 }
 
 # B0 correction metabolites with reference peak location

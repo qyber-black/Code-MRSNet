@@ -30,3 +30,41 @@
 __pycache__
 cfg.json
 /AGENTS.md
+/CLAUDE.md
+
+# Experiment run outputs (generated; the results are released separately)
+/outputs/
+
+# Generated artefacts of the CycleGAN and nuisance-invariance experiments
+models/cyclegan/GAN_check/**/*.npy
+models/cyclegan/GAN_check/**/*.npz
+models/cyclegan/GAN_check/**/*.joblib
+models/cyclegan/GAN_check/**/*.png
+models/cyclegan/GAN_check/**/*.csv
+models/cyclegan/GAN_check/**/*.json
+models/cyclegan/GAN_check/*_run*/
+models/cyclegan/GAN_check/*_logs/
+models/cyclegan/GAN_check/multisample_*/
+models/cyclegan/GAN_check/*_smoothkeep/
+models/cyclegan/GAN_check/**/*.pth
+models/cyclegan/GAN_check/**/*.pt
+models/cyclegan/GAN_check/**/*.watch
+models/cyclegan/GAN_check/**/opt.txt
+models/cyclegan/GAN_check/**/*architecture.txt
+models/cyclegan/GAN_check/**/*kfold_dir.txt
+models/flow/qpres_v1_noise_audit/**/*.png
+models/flow/qpres_v1_noise_audit/**/*.npy
+models/flow/qpres_v1_noise_audit/**/*.joblib
+/models/nuisance_invariance/**/*.npy
+/models/nuisance_invariance/**/*.npz
+/models/nuisance_invariance/**/*.joblib
+/models/nuisance_invariance/**/*.pt
+/models/nuisance_invariance/**/*.pth
+/models/nuisance_invariance/**/*.keras
+/models/nuisance_invariance/**/*.h5
+/models/nuisance_invariance/**/*.png
+
+# Run logs and LaTeX build products
+*.log
+*.aux
+*.out

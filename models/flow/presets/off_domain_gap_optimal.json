@@ -1,0 +1,34 @@
+{
+  "name": "off_domain_gap_optimal",
+  "objective": "Minimize benchmark domain gap while keeping the residual conservative.",
+  "mode": "off",
+  "sim_path": "/home/jiayuxu/Projects/code-mrs-net-dev-sim/data/sim-spectra/fid-a-2d_2000_2048/siemens/123.23/2.0/Cr-GABA-Gln-Glu-NAA/megapress/random/1.0-adc_normal-0.0-0.03/10000-1",
+  "biggaba_root": "/home/jiayuxu/Projects/data-biggaba/processed_big_gaba",
+  "benchmark_path": "data/benchmark",
+  "qpm_ckpt": "flow_runs/off_bootstrap/qpm_10000_v2/qpm_best.pt",
+  "ae_ckpt": "flow_runs/off_bootstrap/content_ae_10000_bootstrap_v1/content_ae_best.pt",
+  "flow_output_dir": "flow_runs/off_bootstrap/flow_10000_warmup_v5_qpmv2_clamp002_legacydistill",
+  "eval_summary": "/tmp/flow_eval_benchmark_v14_full_10000_legacydistill/summary.json",
+  "train_flow_args": [
+    "--mode", "off",
+    "--batch-size", "16",
+    "--warmup-epochs", "3",
+    "--adapt-epochs", "0",
+    "--style-dim", "8",
+    "--hidden-dim", "128",
+    "--num-flow-layers", "1",
+    "--sample-steps", "1",
+    "--max-train-batches", "2",
+    "--max-val-batches", "1",
+    "--residual-tanh-ratio", "0.02",
+    "--lambda-conc", "16",
+    "--lambda-residual-energy", "1.0",
+    "--lambda-legacy-conc", "8",
+    "--legacy-reg-ckpt", "runs/reg_off_teacher_style_50ep"
+  ],
+  "expected_metrics": {
+    "benchmark_swd_fake_vs_real": 0.03988921794238043,
+    "relative_improvement": 0.07044855142450909,
+    "concentration_mae": 0.2498980061243179
+  }
+}

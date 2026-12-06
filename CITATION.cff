@@ -6,10 +6,13 @@ cff-version: 1.2.0
 message: "If you use MRSNet, please cite this software release."
 type: software
 title: "Code - MRSNet"
-version: "2.2"
+version: "2.3"
 authors:
   - family-names: "Ma"
     given-names: "Zien"
+    affiliation: "Cardiff University"
+  - family-names: "Xu"
+    given-names: "Jiayu"
     affiliation: "Cardiff University"
   - family-names: "Chandler"
     given-names: "Max"

@@ -1,10 +1,11 @@
 {
   "title": "Code - MRSNet",
-  "version": "2.2",
+  "version": "2.3",
   "upload_type": "software",
   "description": "MRSNet provides neural-network quantification of magnetic resonance spectra, with a focus on MEGA-PRESS, together with basis simulation, dataset generation, model training, model selection and spectral analysis.",
   "creators": [
     {"name": "Ma, Zien", "affiliation": "Cardiff University"},
+    {"name": "Xu, Jiayu", "affiliation": "Cardiff University"},
     {"name": "Chandler, Max", "affiliation": "Cardiff University"},
     {"name": "Karakus, Oktay", "affiliation": "Cardiff University"},
     {"name": "Shermer, Sophie M", "affiliation": "Swansea University"},

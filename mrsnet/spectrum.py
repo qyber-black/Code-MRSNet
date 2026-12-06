@@ -1091,7 +1091,6 @@ class Spectrum:
           f"FID-A file {fida_file} has insufficient time samples in 't' "
           f"(expected at least 2, got {t_axis.size}). Please regenerate or fix this basis file."
       )
-
     if su:
       # Read SU-3TSkyra in a somewhat different format from actual fid-a
       # Specifically we've got an explicit center_ppm value from the file
@@ -1531,6 +1530,7 @@ class Spectrum:
     import csv
 
     ver = 0
+    preprocessed = False
     data = data_re = data_im = None
     sample_len = None
     time = None
@@ -1543,7 +1543,7 @@ class Spectrum:
           pid = row[1]
         elif row[0] == "Pulse_sequence":
           pulse_sequence = row[1]
-          if pulse_sequence in ["EJA_MPRESS"]:
+          if pulse_sequence in ["EJA_MPRESS", "MEGA_PRESS", "PRESS"]:
             pulse_sequence = "megapress"
           else:
             raise RuntimeError(
@@ -1567,6 +1567,8 @@ class Spectrum:
           sample_len = int(row[1])
         elif row[0] == "Center_ppm":
           center_ppm = -float(row[1])
+        elif row[0] == "Preprocessed":
+          preprocessed = str(row[1]).strip() not in ("", "0", "false", "False")
         else:
           raise RuntimeError(f"Unknown csv field {row[0]}")
 
@@ -1606,6 +1608,8 @@ class Spectrum:
         acquisition = "edit_on"
       elif "DIFF" in file:
         acquisition = "difference"
+      elif "press" in file:
+        acquisition = "edit_off"
       else:
         raise RuntimeError(
             "Loaded csv file for MEGA-PRESS, but acquisition cannot be determined.\n"
@@ -1679,7 +1683,10 @@ class Spectrum:
         fig, axs = plt.subplot(1, 2)
         axs[0].plot(data)
         axs[0].set_title("Filtered Dicom Data")
-    spec.set_t(data, 1 / dt, center_ppm=center_ppm, remove_water_peak=True, phase_correct=True)
+    spec.preprocessed = preprocessed
+    spec.set_t(data, 1 / dt, center_ppm=center_ppm,
+               remove_water_peak=not preprocessed,
+               phase_correct=not preprocessed)
     return spec, cs
 
   def estimate_linewidth(self, method="water_peak", verbose=0, min_snr=3.0, max_peaks=3):

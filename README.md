@@ -320,12 +320,22 @@ See `mrsnet.py train --help` for detailed model configuration options.
 
 MRSNet can run model selection approaches over a set of model parameters
 (currently hardcoded in `mrsnet/selection.py`) and also run the training
-on a remote system using a separate script - see `scheduler/run_scw.sh` for
+on a remote system using a separate script - see `etc/run_scw.sh` for
 an example running on Supercomputing Wales. For example, run
 
 ```
-./mrsnet.py select -d DATASET_PATH -e 100 --validate 0.8 --method grid cnn-simple-all --remote ./scheduler/run_scw.sh:USERNAME:10:15 -vv
+./mrsnet.py select -d DATASET_PATH -e 100 --validate 0.8 --method grid cnn-simple-all --remote ./etc/run_scw.sh:USERNAME:10:15 -vv
 ```
+
+The SCW launcher defaults to 32G memory, two GPUs and a one-day limit. For the
+former high-memory profile, pass resource options before the user and command:
+
+```bash
+./etc/run_scw.sh --mem 128G --gpus 1 --time 2-00:00:00 USERNAME run MODEL_PATH ARGS
+```
+
+`--help` lists resource options; `sync` and `check` retain their existing forms.
+
 
 ## Running the Benchmark
 
@@ -431,6 +441,32 @@ not be used if you run quantify on it; it is found separately by the benchmark
 sub-command only).
 
 Note, loading of non-Siemens DICOM files has not been tested.
+
+## Sim-to-Real Augmentation (v2.3)
+
+The code of the MIDL 2027 submission on quantifier-aware sim-to-real evaluation
+augments simulated MEGA-PRESS spectra with measured in vivo spectra from Big GABA.
+Within the metabolite windows it keeps the simulated signal and adds donor texture;
+outside them it either adds the measured donor residual directly (Paste) or a
+1D CycleGAN supplies the content.
+
+* `mrsnet/gan_torch/` - 1D CycleGAN (PyTorch); `mrsnet/generative_data.py` and the
+  `--gan_path` option of `train` read exported augmented spectra.
+* `models/cyclegan/` - construction of the matched inputs, CycleGAN training and
+  export; `models/cyclegan/GAN_check/analysis/` holds the runners and audits of each
+  experiment, `models/off_guided_on/` the paired OFF/ON controls.
+* `models/flow/`, `models/cfm/`, `models/nuisance_invariance/`, `models/reg/` and
+  `realism/` are the exploratory routes of the same project (flows, conditional flow
+  matching, nuisance invariance, realism probes), kept as the record of the work.
+
+The run records, summaries and paired bootstrap outputs of the paper are released
+in the separate repository
+[Results - MRS-GEN](https://qyber.black/mrs/results-mrs-gen), which names the runner
+and the frozen inputs of every reported number. The runners expect the data
+repositories under `data/` and write to `outputs/`.
+They read the Big GABA donors from `data/data-biggaba/processed_big_gaba`, made by
+the processing scripts of the Big GABA data repository, and the figure scripts take
+their style from `models/cyclegan/GAN_check/analysis/figure_style.py`.
 
 ## Run command
 
@@ -617,6 +653,10 @@ Released versions:
 * v2.2 - Gradient visualization, generalized Gaussian (GG) noise support, MultiBasis generation
   and mixed-linewidth datasets, adaptive Huber loss for robust training, noise parameter
   estimation and linewidth analysis for sim2real, plus assorted fixes and documentation updates.
+* v2.3 - region-constrained sim-to-real augmentation of MEGA-PRESS training
+  data with measured Big GABA spectra (direct transfer and a 1D CycleGAN),
+  input windowing and normalisation controls, and the scripts of the
+  quantifier-aware evaluation on the phantom benchmark (MIDL 2027 submission).
 
 ## Locations
 
@@ -632,6 +672,7 @@ The mirrors are only for convenience, accessibility and backup.
 ## People
 
 * [Zien Ma](https://qyber.black/zien), [School of Computer Science and Informatics](https://www.cardiff.ac.uk/computer-science), [Cardiff University](https://www.cardiff.ac.uk/)
+* Jiayu Xu, School of Computational and Mathematical Sciences, [Cardiff University](https://www.cardiff.ac.uk/)
 * [Max Chandler](https://qyber.black/max), [School of Computer Science and Informatics](https://www.cardiff.ac.uk/computer-science), [Cardiff University](https://www.cardiff.ac.uk/)
 * [Frank C Langbein](https://qyber.black/xis10z), [School of Computer Science and Informatics](https://www.cardiff.ac.uk/computer-science), [Cardiff University](https://www.cardiff.ac.uk/); [langbein.org](https://langbein.org/)
 * [Sophie M Shermer](https://qyber.black/lw1660), [Physics](https://www.swansea.ac.uk/physics), [Swansea University](https://www.swansea.ac.uk/)
@@ -647,7 +688,7 @@ For any general enquiries relating to this project, [send an e-mail](mailto:gitl
 
 ## Citation
 
-Z Ma, M Chandler, O Karakus, SM Shermer, FC Langbein. **Code - MRSNet**. Version 2.2. Software, 2026.
+Z Ma, J Xu, M Chandler, O Karakus, SM Shermer, FC Langbein. **Code - MRSNet**. Version 2.3. Software, 2026.
 [[DEV:https://qyber.black/mrs/code-mrsnet]](https://qyber.black/mrs/code-mrsnet)
 [[MIRROR:https://github.com/qyber-black/code-mrsnet]](https://github.com/qyber-black/code-mrsnet)
 

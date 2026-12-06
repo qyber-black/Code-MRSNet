@@ -1,0 +1,51 @@
+{
+  "name": "off_peakguard_residual",
+  "objective": "Keep the KFold_5-8 off-mode benefit while suppressing flow residual energy in metabolite peak windows.",
+  "mode": "off",
+  "sim_path": "/home/jiayuxu/Projects/code-mrs-net-dev-sim/data/sim-spectra/fid-a-2d_2000_2048/siemens/123.23/2.0/Cr-GABA-Gln-Glu-NAA/megapress/random/1.0-adc_normal-0.0-0.03/10000-1",
+  "biggaba_root": "/home/jiayuxu/Projects/data-biggaba/processed_big_gaba",
+  "benchmark_path": "data/benchmark",
+  "qpm_ckpt": "flow_runs/off_rerun_10000_1_2048_003/qpm/qpm_best.pt",
+  "ae_ckpt": "flow_runs/off_rerun_10000_1_2048_003/content_ae/content_ae_best.pt",
+  "flow_output_dir": "flow_runs/off_rerun_10000_1_2048_003/flow_v8_peakguard_residual_l1",
+  "train_flow_args": [
+    "--mode", "off",
+    "--target-spec-len", "2048",
+    "--batch-size", "16",
+    "--warmup-epochs", "2",
+    "--adapt-epochs", "6",
+    "--style-dim", "8",
+    "--style-base", "32",
+    "--hidden-dim", "128",
+    "--num-flow-layers", "1",
+    "--sample-steps", "1",
+    "--max-val-batches", "2",
+    "--residual-tanh-ratio", "0.02",
+    "--residual-roi-attenuation", "0.35",
+    "--lambda-conc", "20",
+    "--lambda-residual-energy", "1.0",
+    "--lambda-peak-residual-energy", "80.0",
+    "--lambda-teacher-drift", "8.0",
+    "--lambda-legacy-conc", "8",
+    "--lambda-aux-base", "4",
+    "--lambda-aux-fake", "8",
+    "--lambda-real-aux", "2",
+    "--lambda-aux-feature", "1.0",
+    "--lambda-legacy-feature", "0.5",
+    "--legacy-reg-ckpt", "runs/reg_off_teacher_style_50ep"
+  ],
+  "export_args": [
+    "--mode", "off",
+    "--target-spec-len", "2048",
+    "--sampling-steps", "1",
+    "--batch-size", "16",
+    "--keep-ratio", "0.2",
+    "--base-sim-data", "noisy",
+    "--max-teacher-mae", "0.08"
+  ],
+  "audit_targets": {
+    "peak_roi_residual_energy_fraction": "lower than KFold_5-8 audit value 0.7401",
+    "metabolite_window_flow_minus_noisy": "lower than KFold_5-8 for Gln/Glu/NAA without collapsing selected_count",
+    "selected_count": "near the KFold_5-8 scale, roughly 400-500 samples"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "status": "SELECTION_RULE_FIXED_BEFORE_AXIS_RESULTS",
+  "written_utc": "2026-11-30T23:48:22Z",
+  "scope": "all 10K arms of the clean core (clean_core_20261130_v1), controls (clean_core_controls_20261130_v1), axes (width, outside: smooth and measured residual) and channel arms (J, H, L and L doses) when they exist; FCNN and CAEQ selected separately",
+  "evaluation": "official max-normalised MAE on the 144-acquisition Swansea MEGA-PRESS phantom benchmark, equal weight per phantom experiment (10 experiments), mean over 3 blocks x 5 seeds",
+  "rule": [
+    "For each quantifier, select the arm with the lowest experiment-weighted five-metabolite (Cr, GABA, Gln, Glu, NAA) MAE.",
+    "For each quantifier, also select the arm with the lowest experiment-weighted GABA MAE if it is a different arm.",
+    "Ties: arms within 0.001 of the minimum count as tied; prefer the simpler arm (fewer learned components: Simulation < texture/Gaussian/smooth/residual controls < Paste < learned generator; OFF-only < simulated DIFF < learned ON/DIFF generator), then the lower GABA MAE.",
+    "Arms whose fits are incomplete (fewer than 15 official evaluations) or whose receipts fail their checks are not eligible.",
+    "All arms are reported; the selection is stated as made on the evaluation benchmark."
+  ],
+  "next_stage": "the selected configurations are retrained on the public 100K 2 Hz simulations and compared on the same benchmark with the 100K Simulation baseline, the training-free references and the sim2real 100K networks",
+  "results_known_when_written": "clean core OFF-only Table 1 and window arms (analysis_offonly); no control, axis or channel result"
+}

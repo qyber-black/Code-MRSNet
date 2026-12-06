@@ -12,10 +12,50 @@ simulating MRS basis spectra using various pulse sequences.
 """
 
 import errno
+import glob
 import os
+import shutil
 import subprocess
 
 from mrsnet.cfg import Cfg
+
+
+def _find_matlab_executable():
+  """Resolve a MATLAB executable path robustly across shells/IDEs.
+
+  Search order:
+  1. Explicit MATLAB_BIN environment variable
+  2. `matlab` available on PATH
+  3. Installed MATLABs under /usr/local/MATLAB/*/bin/matlab or /opt/MATLAB*/bin/matlab, newest first
+  """
+  candidates = []
+
+  env_path = os.environ.get("MATLAB_BIN", "").strip()
+  if env_path:
+    candidates.append(env_path)
+
+  path_hit = shutil.which("matlab")
+  if path_hit:
+    candidates.append(path_hit)
+
+  # Installations under /usr/local/MATLAB/VERSION and /opt/MATLAB-VERSION, newest first
+  installed = glob.glob("/usr/local/MATLAB/*/bin/matlab") + glob.glob("/opt/MATLAB*/bin/matlab")
+  for candidate in sorted(installed, reverse=True):
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+      candidates.append(candidate)
+
+  seen = set()
+  ordered = []
+  for candidate in candidates:
+    if candidate not in seen:
+      seen.add(candidate)
+      ordered.append(candidate)
+
+  for candidate in ordered:
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+      return candidate
+
+  return None
 
 
 def fida_spectra(metabolite_names, omega, linewidth, npts, sample_rate, source, save_dir,
@@ -82,11 +122,16 @@ def fida_spectra(metabolite_names, omega, linewidth, npts, sample_rate, source, 
 
   matlab_command += script+";exit;exit;"
 
+  matlab_exe = _find_matlab_executable()
+
   try:
-    p = subprocess.Popen(['matlab', '-nosplash', '-nodisplay', '-r', matlab_command])  # noqa: S603, S607
+    if matlab_exe is None:
+      raise OSError(errno.ENOENT, "No MATLAB executable found", "matlab")
+    p = subprocess.Popen([matlab_exe, '-nosplash', '-nodisplay', '-r', matlab_command])  # noqa: S603, S607
   except OSError as e:
     if e.errno == errno.ENOENT:
-      raise RuntimeError('Matlab is not installed on this system! Can\'t simulate FID-A spectra.\n'
+      raise RuntimeError('Matlab is not installed on this system or could not be found from this process. '
+                         'Set MATLAB_BIN or put matlab on PATH.\n'
                          'You can simulate them on another system, and put them into ' +
                          os.path.join('data', 'basis', source)) from e
     else:
@@ -97,6 +142,7 @@ def fida_spectra(metabolite_names, omega, linewidth, npts, sample_rate, source, 
 fida_metabolite_names = {
   'ala': 'Ala',
   'asp': 'Asp',
+  'cho': 'Ch',
   'cr': 'Cr',
   'xcr1': 'xCr1',
   'gaba': 'GABA',
@@ -106,6 +152,7 @@ fida_metabolite_names = {
   'xgaba4': 'xGABA4',
   'xgaba5': 'xGABA5',
   'xgaba6': 'xGABA6',
+  'gpc': 'GPC',
   'glu': 'Glu',
   'xglu1': 'xGlu1',
   'xglu2': 'xGlu2',
@@ -114,12 +161,13 @@ fida_metabolite_names = {
   'xgln2': 'xGln2',
   'gsh': 'GSH',
   'gly': 'Gly',
-  'h20': 'H2O',
+  'h2o': 'H2O',
   'lac': 'Lac',
   'myi': 'Ins',
   'naa': 'NAA',
   'xnaa1': 'xNAA1',
   'naag': 'NAAG',
+  'pch': 'PCh',
   'pcr': 'PCr',
   'scyllo': 'Scyllo',
   'tau': 'Tau',

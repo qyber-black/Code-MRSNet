@@ -24,6 +24,7 @@ from tqdm import tqdm
 
 from mrsnet.cfg import Cfg
 from mrsnet.normalisation import normalise_concentrations, normalise_spectra
+from mrsnet import molecules
 from mrsnet.spectrum import Spectrum
 
 
@@ -57,6 +58,180 @@ class Dataset:
     self.concentrations = []
     self.pulse_sequence = None
     self.noise_added = False
+    self.gan_export = None
+
+  @staticmethod
+  def _random_baseline_curve(length, knots, scale):
+    knots = max(4, int(knots))
+    xs = np.linspace(0.0, 1.0, knots, dtype=np.float32)
+    ys = np.random.normal(loc=0.0, scale=float(scale), size=knots).astype(np.float32)
+    dense = np.linspace(0.0, 1.0, int(length), dtype=np.float32)
+    return np.interp(dense, xs, ys).astype(np.float32)
+
+  @staticmethod
+  def _gaussian_peak(axis, center, sigma, amplitude):
+    sigma = max(float(sigma), 1e-6)
+    return (float(amplitude) * np.exp(-0.5 * ((axis - float(center)) / sigma) ** 2)).astype(np.float32)
+
+  @staticmethod
+  def _normalise_relative_bounds(relative_bounds):
+    return {molecules.short_name(k): v for k, v in relative_bounds.items()}
+
+  @staticmethod
+  def _biggaba_like_absolute_bounds():
+    return Dataset._normalise_relative_bounds({
+      'Cr': (0.59, 0.82),
+      'PCr': (0.019, 0.052),
+      'GABA': (0.043, 0.079),
+      'Glu': (0.50, 0.76),
+      'Gln': (0.086, 0.178),
+      'GlX': (0.59, 0.88),
+      'NAAG': (0.048, 0.115),
+      'MyI': (0.21, 0.36),
+      'GSH': (0.033, 0.068),
+      'GPC': (0.029, 0.063),
+      'PCh': (0.014, 0.037),
+      'Cho': (0.04, 0.08),
+      'Gly': (0.01, 0.04),
+      'Lac': (0.001, 0.01),
+      'Asp': (0.01, 0.04),
+      'Tau': (0.014, 0.073),
+      'Scyllo': (0.003, 0.015),
+      'ala': (0.002, 0.01),
+      'formate': (0.001, 0.005),
+      'DSS': (0.001, 0.005),
+      'H2O': (0.02, 0.05),
+    })
+
+  @staticmethod
+  def _apply_artifact_profile(spectra, profile):
+    if profile is None or profile == 'none':
+      return spectra
+    if 'edit_off' not in spectra or 'edit_on' not in spectra:
+      return spectra
+    if profile not in ['baseline_water', 'biggaba', 'biggaba_processed']:
+      raise RuntimeError(f"Unknown artifact profile: {profile}")
+
+    off_fft, ppm = spectra['edit_off'].get_f()
+    on_fft, _ = spectra['edit_on'].get_f()
+    ref_amp = max(
+      float(np.max(np.abs(off_fft))),
+      float(np.max(np.abs(on_fft))),
+      1e-6,
+    )
+    npts = len(ppm)
+    if profile == 'baseline_water':
+      shared_baseline_scale = 0.010
+      delta_baseline_scale = 0.003
+      water_amp_lo, water_amp_hi = (0.015, 0.040)
+      water_sigma_lo, water_sigma_hi = (0.090, 0.180)
+      water_center_base = -4.57
+      mm_specs = []
+      lipid_specs = []
+    elif profile == 'biggaba_processed':
+      # Match processed BigGABA-like targets:
+      # keep nuisance lighter than raw-ish in vivo, but still preserve
+      # some processed-domain background structure absent from artifact-none.
+      shared_baseline_scale = 0.010
+      delta_baseline_scale = 0.003
+      water_amp_lo, water_amp_hi = (0.006, 0.020)
+      water_sigma_lo, water_sigma_hi = (0.080, 0.160)
+      water_center_base = -4.58
+      mm_specs = [
+        (-3.00, (0.006, 0.018), (0.035, 0.075)),
+        (-2.28, (0.005, 0.014), (0.035, 0.070)),
+        (-2.05, (0.006, 0.020), (0.040, 0.085)),
+        (-3.75, (0.003, 0.010), (0.040, 0.090)),
+      ]
+      lipid_specs = []
+    else:
+      # Raw-ish in-vivo profile: broader nuisance background including MM/lipid.
+      shared_baseline_scale = 0.020
+      delta_baseline_scale = 0.007
+      water_amp_lo, water_amp_hi = (0.030, 0.090)
+      water_sigma_lo, water_sigma_hi = (0.120, 0.260)
+      water_center_base = -4.55
+      mm_specs = [
+        (-3.00, (0.018, 0.060), (0.050, 0.110)),
+        (-2.28, (0.015, 0.050), (0.045, 0.100)),
+        (-2.05, (0.020, 0.065), (0.050, 0.120)),
+        (-3.75, (0.010, 0.035), (0.060, 0.140)),
+      ]
+      lipid_specs = [
+        (-1.28, (0.020, 0.080), (0.060, 0.150)),
+        (-1.17, (0.012, 0.050), (0.060, 0.140)),
+        (-1.05, (0.008, 0.035), (0.050, 0.120)),
+      ]
+
+    shared_baseline = Dataset._random_baseline_curve(npts, knots=17, scale=shared_baseline_scale * ref_amp)
+
+    def _augment(acq, fft):
+      local_baseline = shared_baseline + Dataset._random_baseline_curve(
+        npts, knots=11, scale=delta_baseline_scale * ref_amp
+      )
+      baseline_phase = np.random.uniform(-0.08, 0.08)
+      baseline = local_baseline.astype(np.complex64) * np.exp(1j * baseline_phase)
+
+      # Keep the residual water broad enough that part of the tail survives
+      # the common export window [-4.5, -1.0] ppm.
+      water_center = water_center_base + np.random.uniform(-0.030, 0.020)
+      water_sigma = np.random.uniform(water_sigma_lo, water_sigma_hi)
+      water_amp = ref_amp * np.random.uniform(water_amp_lo, water_amp_hi)
+      if acq == 'edit_on':
+        water_amp *= np.random.uniform(0.90, 1.15)
+      else:
+        water_amp *= np.random.uniform(0.85, 1.10)
+      water_real = Dataset._gaussian_peak(ppm, water_center, water_sigma, water_amp)
+      water_phase = np.random.uniform(-0.35, 0.35)
+      water = water_real.astype(np.complex64) * np.exp(1j * water_phase)
+      background = baseline + water
+      if profile == 'biggaba':
+        for center, amp_bounds, sigma_bounds in mm_specs:
+          peak_amp = ref_amp * np.random.uniform(*amp_bounds)
+          if acq == 'edit_on':
+            peak_amp *= np.random.uniform(0.90, 1.12)
+          else:
+            peak_amp *= np.random.uniform(0.88, 1.10)
+          peak = Dataset._gaussian_peak(
+            ppm,
+            center + np.random.uniform(-0.030, 0.030),
+            np.random.uniform(*sigma_bounds),
+            peak_amp,
+          ).astype(np.complex64)
+          peak *= np.exp(1j * np.random.uniform(-0.25, 0.25))
+          background = background + peak
+        for center, amp_bounds, sigma_bounds in lipid_specs:
+          peak_amp = ref_amp * np.random.uniform(*amp_bounds)
+          if acq == 'edit_on':
+            peak_amp *= np.random.uniform(0.92, 1.18)
+          else:
+            peak_amp *= np.random.uniform(0.90, 1.12)
+          peak = Dataset._gaussian_peak(
+            ppm,
+            center + np.random.uniform(-0.035, 0.035),
+            np.random.uniform(*sigma_bounds),
+            peak_amp,
+          ).astype(np.complex64)
+          peak *= np.exp(1j * np.random.uniform(-0.20, 0.20))
+          background = background + peak
+      return fft + background
+
+    for acq in ['edit_off', 'edit_on']:
+      fft, _ = spectra[acq].get_f()
+      fft_aug = _augment(acq, fft)
+      spectra[acq].set_f(
+        fft_aug,
+        spectra[acq].sample_rate,
+        center_ppm=spectra[acq].center_ppm,
+        b0_shift_ppm=spectra[acq].b0_shift_ppm,
+        scale=1.0,
+      )
+
+    if 'difference' in spectra:
+      spectra['difference'] = Spectrum.comb(
+        1.0, spectra['edit_on'], -1.0, spectra['edit_off'], spectra['difference'].id, 'difference'
+      )
+    return spectra
 
   def load_dicoms(self, folder, concentrations=None, metabolites=[], verbose=0):
     """Load spectra from DICOM or CSV files in a folder.
@@ -108,13 +283,14 @@ class Dataset:
             concs_ok = False
     self.metabolites.sort()
     for id in sorted(specs.keys()):
-      Spectrum.correct_b0_multi(specs[id])
+      if not any(getattr(specs[id][a], 'preprocessed', False) for a in specs[id]):
+        Spectrum.correct_b0_multi(specs[id])
       self.spectra.append(specs[id])
       if concs_ok:
         self.concentrations.append(concs[id])
     return self
 
-  def generate_spectra(self, basis, num, samplers, verbose, linewidth_mode=None, basis_pool=None, lw_values=None):
+  def generate_spectra(self, basis, num, samplers, verbose, linewidth_mode=None, basis_pool=None, lw_values=None, artifact_profile='none'):
     """Generate synthetic spectra from a basis set.
 
     Creates a dataset by combining basis spectra with randomly sampled
@@ -168,6 +344,107 @@ class Dataset:
       if sampler == 'random':
         # Random uniform concentrations
         concentrations = np.random.ranf((n, n_metabolites))
+      elif sampler == 'in_vivo_like':
+        # Heuristic in-vivo-like sampling:
+        # - NAA is used as the anchor and is kept highest
+        # - all other metabolites are sampled as strictly positive fractions of NAA
+        # This is more realistic than uniform random for brain spectra while still
+        # keeping broad coverage for training.
+        if 'NAA' not in self.metabolites:
+          raise RuntimeError(f"in_vivo_like requires metabolite NAA; dataset has {self.metabolites}")
+        naa_idx = self.metabolites.index('NAA')
+        concentrations = np.zeros((n, n_metabolites), dtype=np.float64)
+        naa_values = np.random.uniform(0.9, 1.1, size=n)
+        concentrations[:, naa_idx] = naa_values
+        relative_bounds = Dataset._normalise_relative_bounds({
+          # Ratios are sampled as fractions of NAA. The aim is not exact
+          # physiology, but a healthier in-vivo prior where:
+          # NAA > Cr ~= Glu > MyI/Gln > GABA/GSH/Cho-family, and no target
+          # metabolite collapses to zero.
+          'Cr': (0.55, 0.82),
+          'PCr': (0.02, 0.07),
+          'GABA': (0.04, 0.09),
+          'Glu': (0.45, 0.78),
+          'Gln': (0.08, 0.22),
+          'GlX': (0.55, 0.90),
+          'NAAG': (0.04, 0.14),
+          'MyI': (0.18, 0.38),
+          'GSH': (0.03, 0.08),
+          'GPC': (0.03, 0.08),
+          'PCh': (0.015, 0.05),
+          'Cho': (0.04, 0.10),
+          'Gly': (0.01, 0.06),
+          'Lac': (0.001, 0.02),
+          'Asp': (0.01, 0.05),
+          'Tau': (0.01, 0.10),
+          'Scyllo': (0.003, 0.03),
+          'ala': (0.002, 0.02),
+          'formate': (0.001, 0.01),
+          'DSS': (0.001, 0.01),
+          'H2O': (0.02, 0.08),
+        })
+        for j, met in enumerate(self.metabolites):
+          if j == naa_idx:
+            continue
+          lo, hi = relative_bounds.get(met, (0.01, 0.15))
+          concentrations[:, j] = naa_values * np.random.uniform(lo, hi, size=n)
+      elif sampler == 'biggaba_like':
+        # A stricter in-vivo prior intended for sim2real with BigGABA-like
+        # spectra: narrower spread, NAA stably highest, and low-concentration
+        # metabolites kept positive but not exaggerated.
+        if 'NAA' not in self.metabolites:
+          raise RuntimeError(f"biggaba_like requires metabolite NAA; dataset has {self.metabolites}")
+        naa_idx = self.metabolites.index('NAA')
+        concentrations = np.zeros((n, n_metabolites), dtype=np.float64)
+        naa_values = np.random.uniform(0.95, 1.05, size=n)
+        concentrations[:, naa_idx] = naa_values
+        relative_bounds = Dataset._normalise_relative_bounds({
+          'Cr': (0.62, 0.78),
+          'PCr': (0.02, 0.05),
+          'GABA': (0.045, 0.075),
+          'Glu': (0.52, 0.72),
+          'Gln': (0.09, 0.17),
+          'GlX': (0.62, 0.84),
+          'NAAG': (0.05, 0.11),
+          'MyI': (0.22, 0.34),
+          'GSH': (0.035, 0.065),
+          'GPC': (0.03, 0.06),
+          'PCh': (0.015, 0.035),
+          'Cho': (0.04, 0.075),
+          'Gly': (0.01, 0.04),
+          'Lac': (0.001, 0.01),
+          'Asp': (0.01, 0.035),
+          'Tau': (0.015, 0.07),
+          'Scyllo': (0.003, 0.015),
+          'ala': (0.002, 0.01),
+          'formate': (0.001, 0.005),
+          'DSS': (0.001, 0.005),
+          'H2O': (0.02, 0.05),
+        })
+        for j, met in enumerate(self.metabolites):
+          if j == naa_idx:
+            continue
+          lo, hi = relative_bounds.get(met, (0.01, 0.10))
+          concentrations[:, j] = naa_values * np.random.uniform(lo, hi, size=n)
+      elif sampler in ('biggaba_like_independent', 'biggaba_like_independent_naa1'):
+        # BigGABA-like absolute ranges without using NAA as a multiplicative
+        # anchor. REG/CycleGAN preprocessing normalises spectra per sample, so
+        # a shared NAA scale factor is mostly unobservable and encourages mean
+        # predictions for NAA and weak overlapping metabolites.
+        if 'NAA' not in self.metabolites:
+          raise RuntimeError(f"{sampler} requires metabolite NAA; dataset has {self.metabolites}")
+        naa_idx = self.metabolites.index('NAA')
+        concentrations = np.zeros((n, n_metabolites), dtype=np.float64)
+        absolute_bounds = Dataset._biggaba_like_absolute_bounds()
+        if sampler == 'biggaba_like_independent_naa1':
+          concentrations[:, naa_idx] = 1.0
+        else:
+          concentrations[:, naa_idx] = np.random.uniform(0.95, 1.05, size=n)
+        for j, met in enumerate(self.metabolites):
+          if j == naa_idx:
+            continue
+          lo, hi = absolute_bounds.get(met, (0.01, 0.10))
+          concentrations[:, j] = np.random.uniform(lo, hi, size=n)
       elif sampler == 'linear_NAA_Cr':
         def _idx(m):
           if m not in self.metabolites:
@@ -375,6 +652,7 @@ class Dataset:
         s = spectra
       else:
         raise RuntimeError(f"Unknown linewidth_mode: {linewidth_mode}")
+      s = Dataset._apply_artifact_profile(s, artifact_profile)
       self.spectra.append(s)
       self.concentrations.append(c)
 
@@ -501,7 +779,7 @@ class Dataset:
     return folder
 
   @staticmethod
-  def load(folder, force_clean=False, info_only=False):
+  def load(folder, force_clean=False, info_only=False, gan_path=None):
     """Load dataset from disk.
 
     Parameters
@@ -525,10 +803,43 @@ class Dataset:
         spectra = joblib.load(os.path.join(folder, "spectra_clean.joblib"))
       noise = False
     ds = Dataset(info['name'])
-    ds.metabolites = info['metabolites']
-    ds.spectra = spectra
-    ds.concentrations = info['concentrations']
-    ds.pulse_sequence = info['pulse_sequence']
+
+    if gan_path is not None and not force_clean:
+      spectra_tmp = joblib.load(gan_path)
+      # Legacy GAN exports may be stored either as list[dict[str, Spectrum]]
+      # or as already-exported real/imag arrays keyed by acquisition name.
+      if isinstance(spectra_tmp, list):
+        ds.spectra = spectra_tmp
+        ds.concentrations = info['concentrations'][:len(spectra_tmp)]
+        ds.metabolites = info['metabolites']
+        ds.pulse_sequence = info['pulse_sequence']
+      elif isinstance(spectra_tmp, dict):
+        gan_export = {}
+        n_samples = None
+        for key, value in spectra_tmp.items():
+          arr = np.asarray(value, dtype=np.float32)
+          if arr.ndim == 4 and arr.shape[1] == 1 and arr.shape[2] == 2:
+            arr = arr[:, 0, :, :]
+          elif arr.ndim != 3 or arr.shape[1] != 2:
+            raise RuntimeError(
+              f"Unsupported gan_path tensor for acquisition {key}: shape={arr.shape}"
+            )
+          gan_export[key] = arr
+          n_samples = arr.shape[0] if n_samples is None else min(n_samples, arr.shape[0])
+        if n_samples is None:
+          n_samples = 0
+        ds.gan_export = {key: value[:n_samples] for key, value in gan_export.items()}
+        ds.spectra = spectra[:n_samples]
+        ds.concentrations = info['concentrations'][:n_samples]
+        ds.metabolites = info['metabolites']
+        ds.pulse_sequence = info['pulse_sequence']
+      else:
+        raise RuntimeError(f"Unsupported gan_path payload type: {type(spectra_tmp)}")
+    else:
+      ds.spectra = spectra
+      ds.metabolites = info['metabolites']
+      ds.concentrations = info['concentrations']
+      ds.pulse_sequence = info['pulse_sequence']
     ds.noise_added = noise
     return ds
 
@@ -598,22 +909,35 @@ class Dataset:
     if len(self.spectra) > 0:
       if verbose > 0:
         print("Converting spectra to tensor")
-      if Cfg.val['npfft_module'][0] == "pyfftw.interfaces":
-        # pyfftw causes segmentation fault in parallel execution without this
-        import pyfftw
-        pyfftw.interfaces.cache.enable()
-        pyfftw.interfaces.cache.set_keepalive_time(60)
-      d_inp = joblib.Parallel(n_jobs=-1, prefer="threads")(joblib.delayed(Dataset._export_spectra)(s,
-                    acquisitions, datatype, high_ppm, low_ppm, n_fft_pts, normalise)
-                for s in tqdm(self.spectra, disable=(verbose<1)))
-      if free_spectra:
-        # Release the ~20 GB complex source array before the np.array() below,
-        # which otherwise doubles the export while the source is still resident.
-        # This is the host-OOM peak for the caeq runs (noisy+clean both loaded).
-        import gc
-        self.spectra = None
-        gc.collect()
-      d_inp = np.array(d_inp, dtype=np.float64)
+      use_gan_export = self.gan_export is not None
+      if use_gan_export and (normalise is False or high_ppm != -4.5 or low_ppm != -1):
+        raise RuntimeError(
+          "gan_path tensor export only supports normalise=True, high_ppm=-4.5, low_ppm=-1"
+        )
+      if use_gan_export:
+        sample_count = min([len(self.spectra), *[value.shape[0] for value in self.gan_export.values()]])
+        d_inp = np.ndarray((sample_count, len(acquisitions), len(datatype), n_fft_pts), dtype=np.float64)
+        for s in tqdm(range(sample_count), disable=(verbose<1)):
+          d_inp[s] = Dataset._export_spectra_with_gan_cache(
+            self.spectra[s], self.gan_export, s, acquisitions, datatype, high_ppm, low_ppm, n_fft_pts, normalise
+          )
+      else:
+        if Cfg.val['npfft_module'][0] == "pyfftw.interfaces":
+          # pyfftw causes segmentation fault in parallel execution without this
+          import pyfftw
+          pyfftw.interfaces.cache.enable()
+          pyfftw.interfaces.cache.set_keepalive_time(60)
+        d_inp = joblib.Parallel(n_jobs=-1, prefer="threads")(joblib.delayed(Dataset._export_spectra)(s,
+                      acquisitions, datatype, high_ppm, low_ppm, n_fft_pts, normalise)
+                  for s in tqdm(self.spectra, disable=(verbose<1)))
+        if free_spectra:
+          # Release the ~20 GB complex source array before the np.array() below,
+          # which otherwise doubles the export while the source is still resident.
+          # This is the host-OOM peak for the caeq runs (noisy+clean both loaded).
+          import gc
+          self.spectra = None
+          gc.collect()
+        d_inp = np.array(d_inp, dtype=np.float64)
       if verbose > 0:
         print("  Shape: " + str(d_inp.shape) + " - [spectrum, acquisition, datatype, frequency]")
     else:
@@ -787,6 +1111,47 @@ class Dataset:
         else:
           raise RuntimeError(f"Unknown datatype {d}")
         d_idx += 1
+    return inp
+
+  @staticmethod
+  def _export_spectra_with_gan_cache(s, gan_export, sample_idx, acquisitions, datatypes, high_ppm, low_ppm, n_fft_pts, normalise):
+    """Export spectra while reusing already-exported gan_path tensors when available."""
+    inp = np.ndarray((len(acquisitions), len(datatypes), n_fft_pts), dtype=np.float64)
+    a_norm = acquisitions.index("edit_off") if "edit_off" in acquisitions else None
+    fft = np.ndarray((len(acquisitions), n_fft_pts), dtype=np.complex64)
+    for a_idx, a in enumerate(acquisitions):
+      if a in gan_export:
+        if gan_export[a].shape[2] != n_fft_pts:
+          raise RuntimeError(
+            f"gan_path tensor length mismatch for {a}: got {gan_export[a].shape[2]}, expected {n_fft_pts}"
+          )
+        fft[a_idx, :] = gan_export[a][sample_idx, 0, :] + 1j * gan_export[a][sample_idx, 1, :]
+      else:
+        fft[a_idx, :], _ = s[a].rescale_fft(high_ppm=high_ppm, low_ppm=low_ppm, npts=n_fft_pts)
+    if normalise:
+      m = np.abs(fft)
+      p = np.angle(fft)
+      if a_norm is None:
+        denom = np.max(m)
+      else:
+        denom = np.max(m[a_norm, :])
+      if denom != 0:
+        m /= denom
+      fft = np.multiply(m, np.exp(1j * p))
+    for a_idx in range(0, fft.shape[0]):
+      for d_idx, d in enumerate(datatypes):
+        if d == 'real':
+          inp[a_idx, d_idx, :] = np.real(fft[a_idx, :])
+        elif d == 'imaginary':
+          inp[a_idx, d_idx, :] = np.imag(fft[a_idx, :])
+        elif d == 'magnitude':
+          inp[a_idx, d_idx, :] = np.abs(fft[a_idx, :])
+        elif d == 'phase':
+          inp[a_idx, d_idx, :] = np.angle(fft[a_idx, :])
+          if normalise:
+            inp[a_idx, d_idx, :] = (inp[a_idx, d_idx, :] / np.pi + 1.0) / 2.0
+        else:
+          raise RuntimeError(f"Unknown datatype {d}")
     return inp
 
   @staticmethod

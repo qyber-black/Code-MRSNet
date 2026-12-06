@@ -10,6 +10,9 @@ default_host="hawklogin.cf.ac.uk"
 cmd=""
 user=""
 host=$default_host
+job_mem="32G"
+job_gpus="2"
+job_time="1-00:00:00"
 
 if [ ! -x ./mrsnet.py ]; then
   echo "$0: must be run from root of mrsnet source directory" >&2
@@ -17,13 +20,21 @@ if [ ! -x ./mrsnet.py ]; then
 fi
 
 while [ -n "$1" ]; do
-  if [ "$1" = "--host" ]; then
-    shift
-    host=$1
-    shift
+  if [ "$1" = "--host" ] || [ "$1" = "--mem" ] || [ "$1" = "--gpus" ] || [ "$1" = "--time" ]; then
+    if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == --* ]]; then
+      echo "$0: $1 requires a value" >&2
+      exit 2
+    fi
+    case "$1" in
+      --host) host=$2 ;;
+      --mem) job_mem=$2 ;;
+      --gpus) job_gpus=$2 ;;
+      --time) job_time=$2 ;;
+    esac
+    shift 2
   elif [ "$1" = "-h" -o "$1" = "--help" ]; then
     cat <<EOD
-$0 [-h|--help] [--host HOST] USER [sync DATASET_PATH |
+$0 [-h|--help] [--host HOST] [--mem MEM] [--gpus N] [--time LIMIT] USER [sync DATASET_PATH |
                                    run MODEL_PATH ARGS |
                                    check MODEL_PATH]
 
@@ -43,6 +54,12 @@ Schedule MRSNet job on SCW.
   OPTIONS:
     -h, --help      This help text
     --host          SCW login host [$default_host]
+    --mem           Job memory [32G]
+    --gpus          GPU count [2]
+    --time          Slurm time limit [1-00:00:00]
+
+Former 128G profile: --mem 128G --gpus 1 --time 2-00:00:00
+Place resource options before USER and the command.
 EOD
     exit 0
   else
@@ -71,6 +88,11 @@ EOD
   fi
 done
 
+if [[ ! "$job_mem" =~ ^[0-9]+[KMGTP]?$ ]] || [[ ! "$job_gpus" =~ ^[1-9][0-9]*$ ]] || [[ ! "$job_time" =~ ^[0-9]+(-[0-9]+)?(:[0-9]{1,2}){0,2}$ ]]; then
+  echo "$0: invalid --mem, --gpus or --time value" >&2
+  exit 2
+fi
+
 if [ -z "$user" ]; then
   echo "$0: no user specified" >&2
   exit 1
@@ -83,7 +105,7 @@ fi
 if [ "$cmd" == sync ]; then
 
   echo "# Sync'ing code from `pwd`"
-  rsync -a --delete --append-verify --progress ---exclude='.git' --exclude '.idea' --exclude='__pycache__' --exclude 'data' --exclude 'venv' --exclude 'mrsnet/simulators' . ${user}@${host}:code-mrsnet
+  rsync -a --delete --append-verify --progress --exclude='.git' --exclude '.idea' --exclude='__pycache__' --exclude 'data' --exclude 'venv' --exclude 'mrsnet/simulators' . ${user}@${host}:code-mrsnet
   ssh ${user}@${host} 'find code-mrsnet/data/jobs-scw -type d -empty -delete 2>/dev/null 1>&2'
 
   echo "# Sync'ing dataset $DATASET_PATH"
@@ -105,9 +127,9 @@ elif [ "$cmd" == run ]; then
 #SBATCH --ntasks=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=2
-#SBATCH --mem=32G
-#SBATCH --gres=gpu:2
-#SBATCH --time=1-00:00:00
+#SBATCH --mem=${job_mem}
+#SBATCH --gres=gpu:${job_gpus}
+#SBATCH --time=${job_time}
 
 module purge
 module load system/auto

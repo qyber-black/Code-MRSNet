@@ -15,10 +15,12 @@
 	path = data/benchmark
 	url = https://qyber.black/mrs/data-megapress-spectra.git
 	shallow = true
+	ignore = untracked
 [submodule "data/basis-dist"]
 	path = data/basis-dist
 	url = https://qyber.black/mrs/data-mrsnet-basis.git
 	shallow = true
+	ignore = untracked
 [submodule "data/model-dist"]
 	path = data/model-dist
 	url = https://qyber.black/mrs/results-mrsnet-models.git

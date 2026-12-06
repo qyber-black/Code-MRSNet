@@ -227,7 +227,7 @@ def add_arguments_simulate(p):
   """
   # Add dataset simulation arguments
   p.add_argument('-n', '--num', type=int, default=10000, help='Dataset size.')
-  p.add_argument('--sample', nargs='+', choices=['linear_NAA_all','linear_Cr','linear_NAA','linear_NAA_Cr_GABA','linear_Cr_GABA','linear_NAA_GABA','linear_NAA_Cr','random', 'dirichlet', 'sobol', 'dirichlet-zeros', 'random-zeros', 'sobol-zeros', 'random-one', 'dirichlet-one', 'sobol-one'],
+  p.add_argument('--sample', nargs='+', choices=['linear_NAA_all','linear_Cr','linear_NAA','linear_NAA_Cr_GABA','linear_Cr_GABA','linear_NAA_GABA','linear_NAA_Cr','random', 'dirichlet', 'sobol', 'in_vivo_like', 'biggaba_like', 'biggaba_like_independent', 'biggaba_like_independent_naa1', 'dirichlet-zeros', 'random-zeros', 'sobol-zeros', 'random-one', 'dirichlet-one', 'sobol-one'],
                  default=['sobol'], help='Concentration sampling method(s).')
   p.add_argument('--noise_p', type=float, default=1.0,
                  help='Probability of noise applied to spectrum. If noise is requested, clean spectra are also saved.')
@@ -239,6 +239,8 @@ def add_arguments_simulate(p):
                       'gg_random: gain on the measured noise level (default 1.0, the measured level).')
   p.add_argument('--noise_mu', type=float, default=0.0,
                  help='adc_normal: maximum mu of the ADC noise (uniform distribution). Not used by gg_random.')
+  p.add_argument('--artifact_profile', choices=['none', 'baseline_water', 'biggaba', 'biggaba_processed'], default='none',
+                 help='Optional artifact profile added after basis combination and before noise. Default none preserves legacy simulation behaviour.')
 
 def add_arguments_compare(p):
   """Add comparison command-line arguments.
@@ -299,6 +301,8 @@ def add_arguments_train(p):
                  help='Autoencoder model folder, only for aeq_ model training (path ending MODEL/METABOLITES/PULSE_SEQUENCE/ACQUISITIONS/DATATYPE/NORM/BATCH_SIZE/EPOCHS/TRAIN_DATASET/TRAINER-ID[/fold-N]).')
   p.add_argument('-b', '--batchsize', type=int, default=16,
                  help='Batch size (per GPU if multi-GPU).')
+  p.add_argument('--gan_path', type=str, default=None,
+                 help='GAN output spectra path if is not None')
 
 def add_arguments_quantify(p):
   """Add quantification command-line arguments.
@@ -326,6 +330,13 @@ def add_arguments_benchmark(p):
                  help='Also run gradient (GradCAM-like) visualization per variant (caeq models only).')
   p.add_argument('--gradient-output-dir', type=str, default=None,
                  help='Directory for gradient figures when --gradient is set.')
+  p.add_argument('--benchmark_sequences', type=str, default='benchmark_sequences.json',
+                 help='Sequence-list JSON (under path_benchmark) defining which phantoms/variants to evaluate. '
+                      'Use selection_sequences.json for the held-out hyperparameter-selection set; the default '
+                      'benchmark_sequences.json is the reported 144-recipe test set.')
+  p.add_argument('--exclude_recipes', type=str, default='',
+                 help='Comma-separated recipe tokens to drop from the loaded spectra (matched against spectrum id, '
+                      'i.e. the recipe directory name, e.g. "GLN04"). Used to remove near-duplicate selection recipes.')
 
 def add_arguments_gradient(p):
   """Add gradient (GradCAM-like) visualization command-line arguments.
@@ -584,14 +595,19 @@ def simulate(args):
   if only_none:
     lw = [None]
   args.linewidth = lw
-  name=os.path.join("-".join(args.source)+"_"+str(args.sample_rate)+"_"+str(args.samples),
-                    "-".join(args.manufacturer),
-                    "-".join([str(k) for k in args.omega]),
-                    linewidth_tag if (':' in linewidth_tag) else "-".join([str(k) for k in lw]),
-                    "-".join(args.metabolites),
-                    "-".join(args.pulse_sequence),
-                    "-".join(args.sample),
-                    str(args.noise_p)+"-"+args.noise_type+"-"+str(args.noise_mu)+"-"+str(args.noise_sigma))
+  name_parts = [
+    "-".join(args.source)+"_"+str(args.sample_rate)+"_"+str(args.samples),
+    "-".join(args.manufacturer),
+    "-".join([str(k) for k in args.omega]),
+    linewidth_tag if (':' in linewidth_tag) else "-".join([str(k) for k in lw]),
+    "-".join(args.metabolites),
+    "-".join(args.pulse_sequence),
+    "-".join(args.sample),
+  ]
+  if args.artifact_profile != 'none':
+    name_parts.append("artifact-"+args.artifact_profile)
+  name_parts.append(str(args.noise_p)+"-"+args.noise_type+"-"+str(args.noise_mu)+"-"+str(args.noise_sigma))
+  name=os.path.join(*name_parts)
 
   bases = basis.BasisCollection()
   basis_pool = {}
@@ -644,7 +660,7 @@ def simulate(args):
       n1 -= 1
       if args.verbose > 0:
         print(f"Generating {n} spectra for {b}")
-      dataset.generate_spectra(b, n, args.sample, verbose=args.verbose)
+      dataset.generate_spectra(b, n, args.sample, verbose=args.verbose, artifact_profile=args.artifact_profile)
       spectra_basis_idx.extend([i] * n)
   else:
     # Group by (source, manufacturer, omega, pulse_sequence) and generate once per group
@@ -663,7 +679,7 @@ def simulate(args):
         # Fallback: generate using the representative basis without mixing
         if args.verbose > 0:
           print(f"Generating {n} spectra for {b} (no pool available)")
-        dataset.generate_spectra(b, n, args.sample, verbose=args.verbose)
+        dataset.generate_spectra(b, n, args.sample, verbose=args.verbose, artifact_profile=args.artifact_profile)
       else:
         if args.verbose > 0:
           s,m,o,ps = key
@@ -671,7 +687,8 @@ def simulate(args):
         dataset.generate_spectra(b, n, args.sample, verbose=args.verbose,
                                  linewidth_mode=linewidth_mode,
                                  basis_pool=pool,
-                                 lw_values=lw_vals)
+                                 lw_values=lw_vals,
+                                 artifact_profile=args.artifact_profile)
       spectra_basis_idx.extend([idx] * n)
   # Save without noise
   if args.verbose > 0:
@@ -881,14 +898,14 @@ def train(args):
       print(f"# Loading dataset {name} : {ds_rest}")
     ds = None
     try:
-      ds = dataset.Dataset.load(args.dataset)
+      ds = dataset.Dataset.load(args.dataset, gan_path=args.gan_path)
     except Exception:
       ds = None
     if ds is None:
       for spath in [Cfg.val['path_simulation'], *Cfg.val['search_simulation']]:
         dn = os.path.join(spath,name,ds_rest)
         if os.path.isdir(dn):
-          ds = dataset.Dataset.load(dn)
+          ds = dataset.Dataset.load(dn, gan_path=args.gan_path)
           break
     if ds is None:
       raise RuntimeError(f"Dataset {args.dataset} not found")
@@ -907,7 +924,7 @@ def train(args):
     # Load noisy dataset first, searching across configured simulation paths
     ds_noisy = None
     try:
-      ds_noisy = dataset.Dataset.load(args.dataset)
+      ds_noisy = dataset.Dataset.load(args.dataset, gan_path=args.gan_path)
       ds_noisy_path = args.dataset
     except Exception:
       ds_noisy = None
@@ -915,7 +932,7 @@ def train(args):
       for spath in [Cfg.val['path_simulation'], *Cfg.val['search_simulation']]:
         dn = os.path.join(spath, name, ds_rest)
         if os.path.isdir(dn):
-          ds_noisy = dataset.Dataset.load(dn)
+          ds_noisy = dataset.Dataset.load(dn, gan_path=args.gan_path)
           ds_noisy_path = dn
           break
     if ds_noisy is None:
@@ -981,7 +998,7 @@ def train(args):
     # Load noisy dataset first, searching across configured simulation paths
     ds_noisy = None
     try:
-      ds_noisy = dataset.Dataset.load(args.dataset)
+      ds_noisy = dataset.Dataset.load(args.dataset, gan_path=args.gan_path)
       ds_noisy_path = args.dataset
     except Exception:
       ds_noisy = None
@@ -989,7 +1006,7 @@ def train(args):
       for spath in [Cfg.val['path_simulation'], *Cfg.val['search_simulation']]:
         dn = os.path.join(spath, name, ds_rest)
         if os.path.isdir(dn):
-          ds_noisy = dataset.Dataset.load(dn)
+          ds_noisy = dataset.Dataset.load(dn, gan_path=args.gan_path)
           ds_noisy_path = dn
           break
     if ds_noisy is None:
@@ -1560,11 +1577,11 @@ def benchmark(args):
   elif is_model_type(name, 'caeq'):
     from mrsnet.ae_quantifier import AutoencoderQuantifier
     quantifier = None
-    try:
-      folder = os.path.join(model_path, name, batchsize, epochs, train_model, trainer, rest)
-      quantifier = AutoencoderQuantifier.load(folder)
-    except Exception:
-      quantifier = None
+    # try:
+    folder = os.path.join(model_path, name, batchsize, epochs, train_model, trainer, rest)
+    quantifier = AutoencoderQuantifier.load(folder)
+    # except Exception:
+    #   quantifier = None
     if quantifier is None:
       try:
         for spath in [Cfg.val['path_model'], *Cfg.val['search_model']]:
@@ -1663,8 +1680,14 @@ def benchmark(args):
     raise RuntimeError("Unknown model "+name)
   import json
   from mrsnet.benchmark_data import concentrations_for_series
-  with open(os.path.join(Cfg.val['path_benchmark'],"benchmark_sequences.json")) as f:
+  seq_filename = getattr(args, 'benchmark_sequences', 'benchmark_sequences.json') or 'benchmark_sequences.json'
+  with open(os.path.join(Cfg.val['path_benchmark'], seq_filename)) as f:
     benchmark_seqs = json.load(f)
+  _exclude_recipes = [t.strip() for t in (getattr(args, 'exclude_recipes', '') or '').split(',') if t.strip()]
+  # Tag output filenames when evaluating a non-default sequence list (e.g. the held-out
+  # selection set) so selection runs do NOT overwrite the reported 144-recipe test JSONs.
+  _seq_stem = os.path.splitext(os.path.basename(seq_filename))[0]
+  _out_tag = "" if _seq_stem == "benchmark_sequences" else _seq_stem.replace("_sequences", "") + "_"
   import mrsnet.dataset as dataset
   # Accumulate all sequences for an aggregated analysis run
   all_inp = []
@@ -1680,6 +1703,31 @@ def benchmark(args):
                                              concentrations=concentrations_for_series(Cfg.val['path_benchmark'], b_id),
                                              metabolites=quantifier.metabolites,
                                              verbose=args.verbose)
+      if _exclude_recipes and len(bm.spectra) > 0:
+        keep = [i for i, s in enumerate(bm.spectra)
+                if not any(tok in s[sorted(s.keys())[0]].id for tok in _exclude_recipes)]
+        n_drop = len(bm.spectra) - len(keep)
+        if n_drop > 0:
+          bm.spectra = [bm.spectra[i] for i in keep]
+          if bm.concentrations:
+            bm.concentrations = [bm.concentrations[i] for i in keep]
+          if args.verbose > 0:
+            print(f"# {b_id}/{variant}: excluded {n_drop} recipe(s) matching {_exclude_recipes}")
+      # Drop buffer-only / all-zero ground-truth acquisitions: they are degenerate under
+      # max-normalisation (divide by zero -> NaN) and carry no metabolite label.
+      if len(bm.spectra) > 0 and len(bm.concentrations) == len(bm.spectra):
+        nz = [i for i, c in enumerate(bm.concentrations)
+              if any(abs(float(v)) > 0 for v in (c.values() if hasattr(c, 'values') else c))]
+        if len(nz) < len(bm.spectra):
+          ndz = len(bm.spectra) - len(nz)
+          bm.spectra = [bm.spectra[i] for i in nz]
+          bm.concentrations = [bm.concentrations[i] for i in nz]
+          if args.verbose > 0:
+            print(f"# {b_id}/{variant}: dropped {ndz} all-zero-GT (buffer) recipe(s)")
+      if len(bm.spectra) == 0:
+        if args.verbose > 0:
+          print(f"# {b_id}/{variant}: no loadable spectra (.ima/.csv) — skipped")
+        continue
       if args.verbose >= 4:
         for s,c in zip(bm.spectra,bm.concentrations, strict=False):
           for a in s.keys():
@@ -1700,7 +1748,7 @@ def benchmark(args):
       analyse_model(quantifier, d_inp, d_out, dest_folder,
                     id=[s[id_ref].id for s in bm.spectra],
                     show_conc=True, save_conc=True,
-                    verbose=args.verbose, prefix=b_id+"_"+variant+"_"+args.norm, image_dpi=Cfg.val['image_dpi'],
+                    verbose=args.verbose, prefix=_out_tag+b_id+"_"+variant+"_"+args.norm, image_dpi=Cfg.val['image_dpi'],
                     screen_dpi=Cfg.val['screen_dpi'],norm=args.norm,
                     predictions=predictions)
       if getattr(args, 'gradient', False) and hasattr(quantifier, 'caeq') and quantifier.caeq is not None:
@@ -1725,7 +1773,7 @@ def benchmark(args):
     analyse_model(quantifier, d_inp_all, d_out_all, dest_folder,
                   id=all_ids,
                   show_conc=True, save_conc=True,
-                  verbose=args.verbose, prefix="benchmark_all_"+args.norm,
+                  verbose=args.verbose, prefix=_out_tag+"benchmark_all_"+args.norm,
                   image_dpi=Cfg.val['image_dpi'], screen_dpi=Cfg.val['screen_dpi'], norm=args.norm,
                   predictions=np.concatenate(all_predictions, axis=0))
 

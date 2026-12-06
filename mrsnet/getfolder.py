@@ -55,8 +55,14 @@ def get_folder(folder, subfolder_pattern, timeout=30, delay=.1):
   if not locked:
     raise RuntimeError("Lock failed")
 
-  # Create unique folder
-  idl = 1
+  # Create unique folder. MRSNET_RUN_ID_MIN raises the floor of the run counter so
+  # two hosts sharing a repo allocate from disjoint id ranges (the counter is per
+  # directory and per machine, so without a floor both would start at 1). Unset or
+  # unparseable leaves the default floor of 1, i.e. the historical behaviour.
+  try:
+    idl = max(1, int(os.environ.get("MRSNET_RUN_ID_MIN", "1")))
+  except ValueError:
+    idl = 1
   while os.path.exists(os.path.join(folder,subfolder_pattern % str(idl))):
     idl = idl + 1
   subfolder = os.path.join(folder,subfolder_pattern % str(idl))

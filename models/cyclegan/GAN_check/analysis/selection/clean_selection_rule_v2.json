@@ -1,0 +1,19 @@
+{
+  "status": "SELECTION_RULE_FIXED_BEFORE_CONTROL_AND_AXIS_RESULTS",
+  "version": 2,
+  "written_utc": "2026-11-30T23:54:27Z",
+  "replaces": {"file": "clean_selection_rule.json", "sha256": "7ac2a52910cc86de3caeffb96b04a3aafe3baa25bdf532afaba97af4410b6613", "written_utc": "2026-11-30T23:48:22Z"},
+  "reason_for_replacement": "User correction: on these phantoms the five-metabolite mean says little (a constant predictor reaches 0.111 five-metabolite MAE but 0.237 GABA MAE, experiment-weighted), so GABA MAE and the GABA slope are the primary measures; the five-metabolite MAE becomes secondary. Version 1 selected on five-metabolite MAE.",
+  "scope": "all 10K arms of the clean core (clean_core_20261130_v1), controls (clean_core_controls_20261130_v1), axes (width clean_core_width_20261201_v1, smooth outside clean_core_outside_20261201_v1, measured residual clean_core_residual_20261201_v1) and the channel arms (J, H, L and L doses) when they exist; FCNN and CAEQ selected separately",
+  "evaluation": "144-acquisition Swansea MEGA-PRESS phantom benchmark; MAE of max-normalised concentrations with equal weight per phantom experiment (10 experiments), averaged over 3 blocks x 5 seeds; GABA slope: least-squares slope of predicted on prepared max-normalised GABA over the 144 acquisitions with acquisition weights making each experiment count equally, per fit, seeds averaged within block and blocks averaged",
+  "rule": [
+    "Primary: for each quantifier, select the arm with the lowest experiment-weighted GABA MAE.",
+    "Also select, for each quantifier, the arm whose mean GABA slope is closest to 1, if it is a different arm.",
+    "Secondary, reported only: experiment-weighted five-metabolite MAE and the other metabolites.",
+    "Ties: arms within 0.001 GABA MAE (or 0.01 slope) of the best count as tied; prefer the simpler arm (fewer learned components: Simulation < texture/Gaussian/smooth/residual controls < Paste < learned generator; OFF-only < simulated DIFF < learned ON/DIFF generator), then the lower GABA MAE.",
+    "Arms with fewer than 15 official evaluations or failed receipt checks are not eligible.",
+    "All arms are reported; the selection is stated as made on the evaluation benchmark."
+  ],
+  "next_stage": "the selected configurations are retrained on the public 100K 2 Hz simulations and compared on the same benchmark, GABA MAE and slope first, with the 100K Simulation baseline, the training-free references and the sim2real 100K networks",
+  "results_known_when_written": "clean core OFF-only Table 1 and window arms (analysis_offonly, five-metabolite and per-metabolite MAE incl. GABA) and their comparison with the training-free references (references_offonly, MAE only); no clean GABA slope computed; no control, axis, residual or channel result"
+}
